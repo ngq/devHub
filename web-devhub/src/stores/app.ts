@@ -10,7 +10,7 @@ function applyThemeAttrs(style: UiStyle, scheme: ColorScheme) {
   document.documentElement.setAttribute('data-color-scheme', scheme);
 }
 
-const initStyle = (localStorage.getItem('devhub_ui_style') as UiStyle) || 'modern';
+const initStyle = (localStorage.getItem('devhub_ui_style_v2') as UiStyle) || 'modern';
 const initScheme = (localStorage.getItem('devhub_theme') as ColorScheme) || 'system';
 applyThemeAttrs(initStyle, initScheme);
 
@@ -36,10 +36,14 @@ export const useAppStore = defineStore('app', {
       }, 3200);
     },
 
-    toggleUiStyle() {
-      this.uiStyle = this.uiStyle === 'mono' ? 'modern' : 'mono';
-      localStorage.setItem('devhub_ui_style', this.uiStyle);
+    setUiStyle(style: UiStyle) {
+      this.uiStyle = style;
+      localStorage.setItem('devhub_ui_style_v2', this.uiStyle);
       applyThemeAttrs(this.uiStyle, this.colorScheme);
+    },
+
+    toggleUiStyle() {
+      this.setUiStyle(this.uiStyle === 'mono' ? 'modern' : 'mono');
       this.notify(
         this.uiStyle === 'mono'
           ? '已切换为 A · spec-clarify 极简黑白风'

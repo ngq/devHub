@@ -125,10 +125,19 @@
 
         <div class="flex-1 overflow-y-auto">
           <div v-if="loadingEntries" class="p-8 text-center text-[13px]" style="color: var(--ink-3)">加载中…</div>
-          <div v-else-if="!filteredEntries.length" class="p-10 text-center" style="color: var(--ink-3)">
-            <div class="mono text-[24px] font-semibold mb-1" style="color: var(--ink-4)">0</div>
-            <p class="m-0 text-[13px]">当前筛选下暂无条目</p>
-            <p class="mt-1 text-[12px]">切换状态或点击「+ 新建澄清」手动录入。</p>
+          <div v-else-if="!filteredEntries.length" class="p-10 text-center flex flex-col items-center" style="color: var(--ink-3)">
+            <div
+              class="w-10 h-10 rounded-xl flex items-center justify-center mb-2.5"
+              style="background: var(--surface-2); color: var(--ink-3)"
+            >
+              <CheckCheck :size="18" />
+            </div>
+            <p class="m-0 text-[13px] font-medium" style="color: var(--ink-2)">当前筛选下暂无条目</p>
+            <p class="mt-1 mb-3 text-[12px]">可切换状态标签，或新建一条待确认问题。</p>
+            <button type="button" class="dh-btn dh-btn--sm" @click="openCreateModal">
+              <Plus :size="13" />
+              <span>新建澄清条目</span>
+            </button>
           </div>
 
           <div
@@ -217,10 +226,15 @@
         </div>
 
         <!-- Empty State -->
-        <div v-if="!selectedEntry" class="text-center py-20" style="color: var(--ink-3)">
-          <div class="mono text-[28px] font-semibold mb-1" style="color: var(--ink-4)">0</div>
-          <p class="m-0 text-[14px]">选择左侧一条澄清项开始审阅与决议</p>
-          <p class="mt-2 text-[12px]">
+        <div v-if="!selectedEntry" class="h-full flex flex-col items-center justify-center text-center py-20" style="color: var(--ink-3)">
+          <div
+            class="w-12 h-12 rounded-2xl flex items-center justify-center mb-3"
+            style="background: var(--accent-soft); color: var(--accent)"
+          >
+            <Sparkles :size="20" />
+          </div>
+          <p class="m-0 text-[15px] font-semibold" style="color: var(--ink)">选择左侧澄清项开始审阅与拍板</p>
+          <p class="mt-1.5 text-[12.5px]">
             快捷键：<span class="dh-kbd">J</span> / <span class="dh-kbd">K</span> 切换条目 ·
             <span class="dh-kbd">/</span> 搜索 · <span class="dh-kbd">⌘↵</span> 提交结论
           </p>

@@ -78,11 +78,16 @@
     </div>
 
     <!-- Requirement Cards Grid -->
-    <div v-if="!filteredReqs.length" class="dh-card text-center py-14">
-      <div class="mono text-[28px] font-semibold mb-1" style="color: var(--ink-4)">0</div>
-      <p class="m-0 text-[14px] font-medium">暂无匹配的需求</p>
-      <p class="mt-1 mb-4 text-[13px]" style="color: var(--ink-3)">
-        先创建一个工作区与需求，即可开始澄清、代码接地与 8 阶段协同。
+    <div v-if="!filteredReqs.length" class="dh-card text-center py-16 flex flex-col items-center">
+      <div
+        class="w-12 h-12 rounded-2xl flex items-center justify-center mb-3"
+        style="background: var(--accent-soft); color: var(--accent)"
+      >
+        <Plus :size="22" />
+      </div>
+      <p class="m-0 text-[15px] font-semibold">还没有需求，开始创建一个吧</p>
+      <p class="mt-1.5 mb-5 text-[13px] max-w-[360px]" style="color: var(--ink-3)">
+        支持全屏智能文档编写 PRD、多角色澄清拍板、代码防漂移与 8 阶段门禁交付。
       </p>
       <router-link to="/reqs/new" class="dh-btn dh-btn--primary">
         <Plus :size="14" />
@@ -90,12 +95,12 @@
       </router-link>
     </div>
 
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div
         v-for="r in filteredReqs"
         :key="r.id"
-        class="dh-card flex flex-col gap-3 cursor-pointer transition-colors hover:border-[var(--rule-strong)]"
-        @click="router.push(`/reqs/${r.id}/clarify`)"
+        class="dh-card dh-card--interactive flex flex-col gap-3.5 cursor-pointer"
+        @click="router.push(`/reqs/${r.id}/prd`)"
       >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">

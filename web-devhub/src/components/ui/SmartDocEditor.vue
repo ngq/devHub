@@ -9,11 +9,17 @@
           : 'background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius)'
       "
     >
-    <!-- Smart Document Formatting Toolbar -->
-    <div
-      class="shrink-0 flex items-center justify-between flex-wrap gap-1.5 px-3 py-1.5"
-      style="background: var(--surface-1); border-bottom: 1px solid var(--rule)"
-    >
+    <!-- Smart Document Floating Pill Toolbar -->
+    <div class="shrink-0 px-4 pt-3 pb-2 flex justify-center" style="background: var(--surface-0)">
+      <div
+        class="w-full max-w-[860px] flex items-center justify-between flex-wrap gap-1.5 px-2.5 py-1.5"
+        style="
+          background: var(--surface-1);
+          border: 1px solid var(--rule);
+          border-radius: var(--radius);
+          box-shadow: var(--shadow-xs);
+        "
+      >
       <div v-if="!sourceMode && editor" class="flex items-center flex-wrap gap-0.5">
         <button
           type="button"
@@ -183,6 +189,7 @@
           <Minimize2 v-if="isFullscreen" :size="14" />
           <Maximize2 v-else :size="14" />
         </button>
+      </div>
       </div>
     </div>
 

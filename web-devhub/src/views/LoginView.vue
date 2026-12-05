@@ -1,23 +1,23 @@
 <template>
-  <div class="min-h-dvh flex items-center justify-center p-6" style="background: var(--surface-1)">
-    <div class="dh-card w-full max-w-[390px] flex flex-col gap-5 p-7">
+  <div class="login-bg min-h-dvh flex items-center justify-center p-6">
+    <div class="dh-card w-full max-w-[400px] flex flex-col gap-6 p-8" style="box-shadow: var(--shadow-modal)">
       <div class="flex items-start justify-between">
         <div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2.5">
             <span
-              class="inline-flex items-center justify-center w-7 h-7 mono text-[12px] font-bold"
-              style="background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm)"
+              class="inline-flex items-center justify-center w-8 h-8 mono text-[12px] font-bold shadow-xs"
+              style="background: var(--accent-grad); color: var(--accent-fg); border-radius: var(--radius)"
             >
               DH
             </span>
-            <h1 class="m-0 text-[18px] font-semibold">DevHub 研发协同工作台</h1>
+            <h1 class="m-0 text-[19px] font-semibold tracking-tight">DevHub</h1>
           </div>
-          <p class="mt-2 mb-0 text-[13px]" style="color: var(--ink-3)">
-            中大型需求澄清 · 代码接地 · 契约评审 · 切片交付
+          <p class="mt-2.5 mb-0 text-[13px]" style="color: var(--ink-3)">
+            中大型需求多角色研发协同工作台
           </p>
         </div>
         <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="app.toggleUiStyle()">
-          {{ app.uiStyle === 'mono' ? 'A' : 'B' }}
+          {{ app.uiStyle === 'modern' ? '现代' : '极简' }}
         </button>
       </div>
 
@@ -93,3 +93,12 @@ async function handleLogin() {
   }
 }
 </script>
+
+<style scoped>
+.login-bg {
+  background:
+    radial-gradient(600px circle at 20% 15%, var(--accent-soft), transparent 60%),
+    radial-gradient(500px circle at 85% 85%, var(--accent-soft), transparent 55%),
+    var(--canvas);
+}
+</style>

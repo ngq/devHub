@@ -7,12 +7,12 @@
     <div class="h-13 px-3.5 flex items-center justify-between gap-2 shrink-0">
       <router-link to="/" class="flex items-center gap-2.5 font-semibold text-[14.5px] tracking-tight">
         <span
-          class="inline-flex items-center justify-center w-6 h-6 mono text-[11px] font-bold"
-          style="background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm)"
+          class="inline-flex items-center justify-center w-7 h-7 mono text-[11px] font-bold shadow-xs"
+          style="background: var(--accent-grad); color: var(--accent-fg); border-radius: var(--radius-sm)"
         >
           DH
         </span>
-        <span>DevHub</span>
+        <span class="text-[15px] font-semibold tracking-tight">DevHub</span>
       </router-link>
       <router-link
         to="/reqs/new"
@@ -124,28 +124,43 @@
 
     <!-- Bottom Controls & Account -->
     <div
-      class="shrink-0 p-2.5 flex flex-col gap-1.5"
+      class="shrink-0 p-3 flex flex-col gap-2.5"
       style="border-top: 1px solid var(--rule)"
     >
-      <div class="flex items-center gap-1">
-        <button
-          type="button"
-          class="dh-btn dh-btn--ghost dh-btn--sm flex-1 justify-start text-[12px]"
-          :title="app.uiStyle === 'modern' ? '切换为 A · spec-clarify 极简黑白' : '切换为 B · Linear 现代协作'"
-          @click="app.toggleUiStyle()"
+      <!-- Segmented Style & Theme Bar -->
+      <div class="flex items-center gap-1.5">
+        <div
+          class="flex-1 grid grid-cols-2 p-0.5 rounded-[var(--radius)]"
+          style="background: var(--surface-2)"
         >
-          <Sparkles :size="13" />
-          <span>{{ app.uiStyle === 'modern' ? '现代协作风' : '极简黑白风' }}</span>
-        </button>
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ 'is-on': app.uiStyle === 'modern' }"
+            @click="app.setUiStyle('modern')"
+          >
+            现代
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ 'is-on': app.uiStyle === 'mono' }"
+            @click="app.setUiStyle('mono')"
+          >
+            极简
+          </button>
+        </div>
+
         <button
           type="button"
-          class="dh-btn dh-btn--ghost dh-btn--sm px-2"
-          :title="`外观：${schemeLabel}`"
+          class="dh-btn dh-btn--ghost dh-btn--sm px-2 h-7"
+          style="background: var(--surface-2)"
+          :title="`明暗外观：${schemeLabel}（点击切换）`"
           @click="app.cycleColorScheme()"
         >
-          <Moon v-if="app.colorScheme === 'dark'" :size="14" />
-          <Sun v-else-if="app.colorScheme === 'light'" :size="14" />
-          <Monitor v-else :size="14" />
+          <Moon v-if="app.colorScheme === 'dark'" :size="13" />
+          <Sun v-else-if="app.colorScheme === 'light'" :size="13" />
+          <Monitor v-else :size="13" />
         </button>
       </div>
 
@@ -281,8 +296,26 @@ function copySkillCmd() {
   color: var(--ink);
 }
 .nav-item.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-0);
+  color: var(--ink);
   font-weight: 600;
+  box-shadow: var(--shadow-pill);
+}
+.seg-btn {
+  height: 24px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--motion);
+}
+.seg-btn.is-on {
+  background: var(--surface-0);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-pill);
 }
 </style>
