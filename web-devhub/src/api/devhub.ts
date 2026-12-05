@@ -20,10 +20,43 @@ export interface Repo {
   name: string;
   local_path: string;
   remote_url?: string;
+  has_auth_token?: boolean;
   default_branch: string;
   head_commit?: string;
   probe_mode: string;
+  sync_status?: string;
+  sync_error?: string;
+  last_synced_at?: string;
   last_probed_at?: string;
+}
+
+export interface GitRef {
+  name: string;
+  kind: 'branch' | 'tag';
+  commit: string;
+}
+
+export interface LLMConfig {
+  id?: string;
+  name: string;
+  base_url: string;
+  api_key?: string;
+  has_api_key?: boolean;
+  model: string;
+  enabled: boolean;
+  updated_at?: string;
+}
+
+export interface AIAuditResult {
+  ok: boolean;
+  model: string;
+  repo_name?: string;
+  branch?: string;
+  tool_calls?: string[];
+  created_entries: number;
+  created_assumptions: number;
+  created_change_points: number;
+  summary: string;
 }
 
 export interface ReqSummary {
@@ -35,6 +68,8 @@ export interface ReqSummary {
   current_stage: string;
   version: string;
   residual_count: number;
+  target_repo_id?: string;
+  target_branch?: string;
   updated_at: string;
 }
 
@@ -192,11 +227,20 @@ export const devhubApi = {
   createRepo: (payload: {
     workspace_id: string;
     name: string;
-    local_path: string;
+    local_path?: string;
     remote_url?: string;
+    auth_token?: string;
     default_branch?: string;
     probe_mode?: string;
   }) => http.post<Repo>('/devhub/repos', payload),
+  syncRepo: (repoId: string) => http.post<Repo>(`/devhub/repos/${repoId}/sync`),
+  listRepoRefs: (repoId: string) => http.get<{ items: GitRef[] }>(`/devhub/repos/${repoId}/refs`),
+  getLLMConfig: () => http.get<LLMConfig>('/devhub/llm-config'),
+  saveLLMConfig: (payload: LLMConfig) => http.post<LLMConfig>('/devhub/llm-config', payload),
+  updateReqTarget: (reqId: string, target_repo_id: string, target_branch: string) =>
+    http.post<ReqSummary>(`/devhub/reqs/${reqId}/target`, { target_repo_id, target_branch }),
+  runAIAudit: (reqId: string, payload?: { repo_id?: string; branch?: string; max_turns?: number }) =>
+    http.post<AIAuditResult>(`/devhub/reqs/${reqId}/ai-audit`, payload || {}),
 
   getDriftStatus: (reqId: string) => http.get<{ items: DriftStatus[] }>(`/devhub/reqs/${reqId}/drift`),
   runDriftCheck: (reqId: string) => http.post<{ items: any[] }>(`/devhub/reqs/${reqId}/drift/check`),

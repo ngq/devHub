@@ -63,10 +63,15 @@ type Repo struct {
 	Name          string     `gorm:"column:name;not null" json:"name"`
 	LocalPath     string     `gorm:"column:local_path;not null" json:"local_path"`
 	RemoteURL     string     `gorm:"column:remote_url" json:"remote_url,omitempty"`
+	AuthToken     string     `gorm:"column:auth_token;not null;default:''" json:"-"`
+	HasAuthToken  bool       `gorm:"-" json:"has_auth_token"`
 	DefaultBranch string     `gorm:"column:default_branch;not null" json:"default_branch"`
 	HeadCommit    string     `gorm:"column:head_commit" json:"head_commit,omitempty"`
 	HeadBranch    string     `gorm:"column:head_branch" json:"head_branch,omitempty"`
 	ProbeMode     string     `gorm:"column:probe_mode;not null" json:"probe_mode"`
+	SyncStatus    string     `gorm:"column:sync_status;not null;default:'idle'" json:"sync_status"`
+	SyncError     string     `gorm:"column:sync_error;not null;default:''" json:"sync_error,omitempty"`
+	LastSyncedAt  *time.Time `gorm:"column:last_synced_at" json:"last_synced_at,omitempty"`
 	LastProbedAt  *time.Time `gorm:"column:last_probed_at" json:"last_probed_at,omitempty"`
 	CreatedAt     time.Time  `gorm:"column:created_at" json:"created_at"`
 }
@@ -84,11 +89,27 @@ type Req struct {
 	Version      string    `gorm:"column:version;not null" json:"version"`
 	VersionMajor int       `gorm:"column:version_major;not null" json:"version_major"`
 	VersionMinor int       `gorm:"column:version_minor;not null" json:"version_minor"`
+	TargetRepoID string    `gorm:"column:target_repo_id;not null;default:''" json:"target_repo_id,omitempty"`
+	TargetBranch string    `gorm:"column:target_branch;not null;default:''" json:"target_branch,omitempty"`
 	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
 
 func (Req) TableName() string { return "dh_req" }
+
+// LLMConfig 方式 B 内置大模型配置（dh_llm_config，支持 OpenAI 兼容协议）。
+type LLMConfig struct {
+	ID        string    `gorm:"column:id;primaryKey" json:"id"`
+	Name      string    `gorm:"column:name;not null" json:"name"`
+	BaseURL   string    `gorm:"column:base_url;not null" json:"base_url"`
+	APIKey    string    `gorm:"column:api_key;not null" json:"-"`
+	HasAPIKey bool      `gorm:"-" json:"has_api_key"`
+	Model     string    `gorm:"column:model;not null" json:"model"`
+	Enabled   bool      `gorm:"column:enabled;not null" json:"enabled"`
+	UpdatedAt time.Time `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (LLMConfig) TableName() string { return "dh_llm_config" }
 
 // Entry 澄清条目（融合 spec-clarify 分组/严重度/内容快照）。
 type Entry struct {

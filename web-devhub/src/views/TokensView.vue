@@ -1,32 +1,84 @@
 <template>
-  <div class="max-w-[1160px] w-full mx-auto px-6 py-6 flex flex-col gap-5">
-    <div class="flex items-center justify-between flex-wrap gap-3 pb-3.5" style="border-bottom: 1px solid var(--rule)">
-      <div>
-        <h1 class="m-0 text-[20px] font-semibold">个人访问令牌（PAT）与 MCP 接入</h1>
-        <p class="mt-1 mb-0 text-[13px]" style="color: var(--ink-3)">
-          用于 `devhub-cli` 或 Claude / Cursor / Antigravity 远程 `/mcp` 接入；明文仅签发时展示一次。
-        </p>
-      </div>
-      <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">+ 签发新令牌</button>
+  <div class="max-w-[1100px] w-full mx-auto px-8 py-8 flex flex-col gap-6">
+    <div>
+      <h1 class="m-0 text-[24px] font-semibold tracking-tight">AI 协同接入（方式 A · MCP / 方式 B · Web 模型）</h1>
+      <p class="mt-1 mb-0 text-[13.5px]" style="color: var(--ink-3)">
+        研发可用「方式 A」接入本地 IDE（零额外 API 费）；产品经理可用「方式 B」在网页一键读源码生成澄清。
+      </p>
     </div>
 
-    <div v-if="freshToken" class="dh-alert dh-alert--ok flex flex-col gap-2.5">
-      <div class="flex items-center justify-between">
-        <strong>新 PAT 已签发（请立即复制，刷新后不可再见）</strong>
-        <div class="flex gap-1.5">
-          <button type="button" class="dh-btn dh-btn--sm" @click="copy(freshToken)">复制令牌</button>
-          <button type="button" class="dh-btn dh-btn--sm" @click="copy(mcpSnippet)">复制 MCP 配置</button>
+    <!-- Method B: Web Built-in OpenAI-Compatible LLM Config -->
+    <div class="dh-card flex flex-col gap-4">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="dh-tag dh-tag--accent">方式 B</span>
+            <h2 class="m-0 text-[16px] font-semibold">Web 端内置大模型配置（OpenAI 兼容协议）</h2>
+          </div>
+          <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--ink-3)">
+            支持 DeepSeek、通义千问、OpenAI、OneAPI 或本地 Ollama；配置后在「需求文档 (PRD)」可一键结合指定 Git 分支源码生成澄清项。
+          </p>
+        </div>
+        <label class="flex items-center gap-2 text-[13px] cursor-pointer">
+          <input v-model="llm.enabled" type="checkbox" />
+          <span>启用 Web AI 审阅</span>
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">API Base URL</label>
+          <input v-model="llm.base_url" class="dh-input mono" placeholder="https://api.deepseek.com/v1" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">模型名称 (Model)</label>
+          <input v-model="llm.model" class="dh-input mono" placeholder="deepseek-chat / gpt-4o-mini" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">
+            API Key {{ llm.has_api_key ? '（已配置，留空则保持不变）' : '' }}
+          </label>
+          <input v-model="llm.api_key" class="dh-input mono" type="password" placeholder="sk-..." />
         </div>
       </div>
-      <pre class="mono text-[12px] p-2.5 m-0 rounded" style="background: var(--surface-0); border: 1px solid var(--rule)">{{ freshToken }}</pre>
-      <pre class="mono text-[12px] p-2.5 m-0 rounded" style="background: var(--surface-0); border: 1px solid var(--rule)">{{ mcpSnippet }}</pre>
+
+      <div class="flex justify-end">
+        <button type="button" class="dh-btn dh-btn--primary" :disabled="savingLLM" @click="saveLLM">
+          {{ savingLLM ? '保存中…' : '保存模型配置' }}
+        </button>
+      </div>
     </div>
 
-    <div class="dh-card flex flex-col gap-2.5">
-      <span class="text-[12px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
-        我的令牌 ({{ tokens.length }})
-      </span>
-      <div v-if="!tokens.length" class="text-[13px]" style="color: var(--ink-3)">暂无个人访问令牌。</div>
+    <!-- Method A: PAT & MCP -->
+    <div class="dh-card flex flex-col gap-4">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="dh-tag dh-tag--accent">方式 A</span>
+            <h2 class="m-0 text-[16px] font-semibold">个人访问令牌（PAT）与 IDE MCP 接入</h2>
+          </div>
+          <p class="mt-1 mb-0 text-[12.5px]" style="color: var(--ink-3)">
+            用于 `devhub-cli` 或 Claude Code / Cursor / Antigravity 远程 `/mcp` 接入；明文仅签发时展示一次。
+          </p>
+        </div>
+        <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">+ 签发新令牌</button>
+      </div>
+
+      <div v-if="freshToken" class="dh-alert dh-alert--ok flex flex-col gap-2.5">
+        <div class="flex items-center justify-between">
+          <strong>新 PAT 已签发（请立即复制，刷新后不可再见）</strong>
+          <div class="flex gap-1.5">
+            <button type="button" class="dh-btn dh-btn--sm" @click="copy(freshToken)">复制令牌</button>
+            <button type="button" class="dh-btn dh-btn--sm" @click="copy(mcpSnippet)">复制 MCP 配置</button>
+          </div>
+        </div>
+        <pre class="mono text-[12px] p-2.5 m-0 rounded" style="background: var(--surface-0); border: 1px solid var(--rule)">{{ freshToken }}</pre>
+        <pre class="mono text-[12px] p-2.5 m-0 rounded" style="background: var(--surface-0); border: 1px solid var(--rule)">{{ mcpSnippet }}</pre>
+      </div>
+
+      <div v-if="!tokens.length" class="text-[13px] py-4 text-center" style="color: var(--ink-3)">
+        暂无个人访问令牌。
+      </div>
       <div
         v-for="t in tokens"
         :key="t.id"
@@ -87,7 +139,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { devhubApi, type PATRecord } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
@@ -99,6 +151,16 @@ const tokenName = ref('');
 const allScopes = ['read', 'comment', 'write', 'review', 'advance'];
 const selectedScopes = ref<string[]>(['read', 'comment', 'write']);
 const freshToken = ref('');
+
+const savingLLM = ref(false);
+const llm = reactive({
+  name: 'default',
+  base_url: 'https://api.openai.com/v1',
+  api_key: '',
+  has_api_key: false,
+  model: 'gpt-4o-mini',
+  enabled: true,
+});
 
 const mcpSnippet = computed(() =>
   JSON.stringify(
@@ -125,8 +187,39 @@ function toggleScope(sc: string) {
 }
 
 async function load() {
-  const res = await devhubApi.listMyTokens();
-  tokens.value = res.items || [];
+  const [tRes, lRes] = await Promise.all([
+    devhubApi.listMyTokens().catch(() => ({ items: [] })),
+    devhubApi.getLLMConfig().catch(() => null),
+  ]);
+  tokens.value = tRes.items || [];
+  if (lRes) {
+    llm.name = lRes.name || 'default';
+    llm.base_url = lRes.base_url || 'https://api.openai.com/v1';
+    llm.model = lRes.model || 'gpt-4o-mini';
+    llm.enabled = lRes.enabled;
+    llm.has_api_key = Boolean(lRes.has_api_key);
+    llm.api_key = '';
+  }
+}
+
+async function saveLLM() {
+  savingLLM.value = true;
+  try {
+    const saved = await devhubApi.saveLLMConfig({
+      name: llm.name,
+      base_url: llm.base_url,
+      api_key: llm.api_key,
+      model: llm.model,
+      enabled: llm.enabled,
+    });
+    llm.has_api_key = Boolean(saved.has_api_key);
+    llm.api_key = '';
+    app.notify('Web AI 模型配置已保存');
+  } catch (e: any) {
+    app.notify(e?.message || '保存失败', 'danger');
+  } finally {
+    savingLLM.value = false;
+  }
 }
 
 async function createToken() {

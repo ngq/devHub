@@ -14,9 +14,11 @@ services:
       DATABASE_DSN: ${DATABASE_DSN:-postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disable&TimeZone=Asia/Shanghai}
       JWT_SECRET: ${JWT_SECRET:-devhub-change-me-jwt-secret-32chars}
       SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-devhub-change-me-service-secret-32chars}
+      DEVHUB_MIRROR_DIR: /var/lib/devhub/repos
       TZ: Asia/Shanghai
     volumes:
       - ${DEVHUB_REPOS_DIR:-./.git}:/srv/repos/devhub:ro
+      - devhub_mirrors:/var/lib/devhub/repos
 
   web:
     build:
@@ -45,3 +47,6 @@ services:
       - backend
     ports:
       - "${ADMIN_PORT:-13001}:80"
+
+volumes:
+  devhub_mirrors:

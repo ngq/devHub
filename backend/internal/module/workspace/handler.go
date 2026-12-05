@@ -68,8 +68,9 @@ func (h *Handler) CreateRepo(ctx gorp.Context) {
 	var req struct {
 		WorkspaceID   string `json:"workspace_id" binding:"required"`
 		Name          string `json:"name" binding:"required"`
-		LocalPath     string `json:"local_path" binding:"required"`
+		LocalPath     string `json:"local_path"`
 		RemoteURL     string `json:"remote_url"`
+		AuthToken     string `json:"auth_token"`
 		DefaultBranch string `json:"default_branch"`
 		ProbeMode     string `json:"probe_mode"`
 	}
@@ -77,11 +78,12 @@ func (h *Handler) CreateRepo(ctx gorp.Context) {
 		httpx.Error(ctx, errors.BadRequest("请求参数错误"))
 		return
 	}
-	repo, err := h.svc.CreateRepo(ctx.Context(), &model.Repo{
+	repo, err := h.svc.RegisterRepoWithMirror(ctx.Context(), &model.Repo{
 		WorkspaceID:   req.WorkspaceID,
 		Name:          req.Name,
 		LocalPath:     req.LocalPath,
 		RemoteURL:     req.RemoteURL,
+		AuthToken:     req.AuthToken,
 		DefaultBranch: req.DefaultBranch,
 		ProbeMode:     req.ProbeMode,
 	})
@@ -90,6 +92,68 @@ func (h *Handler) CreateRepo(ctx gorp.Context) {
 		return
 	}
 	httpx.Success(ctx, repo)
+}
+
+func (h *Handler) SyncRepo(ctx gorp.Context) {
+	repo, err := h.svc.SyncRepo(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, repo)
+}
+
+func (h *Handler) ListRepoRefs(ctx gorp.Context) {
+	refs, err := h.svc.ListRepoRefs(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": refs})
+}
+
+func (h *Handler) ListRepoTree(ctx gorp.Context) {
+	files, err := h.svc.ListRepoTree(ctx.Context(), ctx.Param("id"), ctx.Query("ref"), ctx.Query("prefix"), 200)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": files})
+}
+
+func (h *Handler) GetLLMConfig(ctx gorp.Context) {
+	cfg, err := h.svc.GetLLMConfig(ctx.Context())
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, cfg)
+}
+
+func (h *Handler) SaveLLMConfig(ctx gorp.Context) {
+	var req struct {
+		Name    string `json:"name"`
+		BaseURL string `json:"base_url"`
+		APIKey  string `json:"api_key"`
+		Model   string `json:"model"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, errors.BadRequest("请求参数错误"))
+		return
+	}
+	cfg, err := h.svc.SaveLLMConfig(ctx.Context(), &model.LLMConfig{
+		Name:    req.Name,
+		BaseURL: req.BaseURL,
+		APIKey:  req.APIKey,
+		Model:   req.Model,
+		Enabled: req.Enabled,
+	})
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, cfg)
 }
 
 func (h *Handler) DriftCheck(ctx gorp.Context) {

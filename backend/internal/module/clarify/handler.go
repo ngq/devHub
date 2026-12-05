@@ -65,6 +65,43 @@ func (h *Handler) GetReq(ctx gorp.Context) {
 	httpx.Success(ctx, r)
 }
 
+func (h *Handler) UpdateReqTarget(ctx gorp.Context) {
+	var req struct {
+		TargetRepoID string `json:"target_repo_id"`
+		TargetBranch string `json:"target_branch"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	r, err := h.svc.UpdateReqTarget(ctx.Context(), ctx.Param("id"), req.TargetRepoID, req.TargetBranch)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, r)
+}
+
+func (h *Handler) RunAIAudit(ctx gorp.Context) {
+	var req struct {
+		RepoID   string `json:"repo_id"`
+		Branch   string `json:"branch"`
+		MaxTurns int    `json:"max_turns"`
+	}
+	_ = ctx.Bind(&req)
+	res, err := h.svc.RunAIAudit(ctx.Context(), AIAuditInput{
+		ReqID:    ctx.Param("id"),
+		RepoID:   req.RepoID,
+		Branch:   req.Branch,
+		MaxTurns: req.MaxTurns,
+	})
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
 func (h *Handler) ListEntries(ctx gorp.Context) {
 	list, err := h.svc.ListEntryStates(
 		ctx.Context(),
