@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" style="height: calc(100dvh - 134px)">
+  <div class="h-dvh flex flex-col overflow-hidden">
     <!-- Toolbar -->
     <div
       class="shrink-0 px-4 py-1.5 flex items-center justify-between gap-2"

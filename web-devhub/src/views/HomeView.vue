@@ -1,14 +1,13 @@
 <template>
-  <div class="max-w-[1200px] w-full mx-auto px-6 py-6 flex flex-col gap-6">
+  <div class="max-w-[1060px] w-full mx-auto px-8 py-8 flex flex-col gap-6">
     <!-- Hero Header -->
-    <div
-      class="flex items-center justify-between flex-wrap gap-3 pb-4"
-      style="border-bottom: 1px solid var(--rule)"
-    >
+    <div class="flex items-end justify-between flex-wrap gap-4">
       <div>
-        <h1 class="m-0 text-[20px] font-semibold tracking-tight">我的待办与需求总览</h1>
-        <p class="mt-1 mb-0 text-[13px]" style="color: var(--ink-3)">
-          选择一个中大型需求进入专属 8 阶段协同工作台；零 AI 依赖完整可用，接入 MCP 倍速提效。
+        <h1 class="m-0 text-[24px] font-semibold tracking-tight">需求与待办</h1>
+        <p class="mt-1 mb-0 text-[13.5px]" style="color: var(--ink-3)">
+          共 <strong class="mono" style="color: var(--ink)">{{ app.reqs.length }}</strong> 个需求 ·
+          <strong class="mono" style="color: var(--ink)">{{ clarifyingCount }}</strong> 个澄清中 ·
+          <strong class="mono" :style="totalResidual > 0 ? 'color: var(--dot-open)' : 'color: var(--dot-ok)'">{{ totalResidual }}</strong> 条待澄清残余
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -20,36 +19,6 @@
           <Plus :size="14" />
           <span>新建需求</span>
         </router-link>
-      </div>
-    </div>
-
-    <!-- KPI Strip -->
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div class="dh-card flex flex-col gap-1">
-        <span class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--ink-3)">
-          全部需求
-        </span>
-        <span class="mono text-[24px] font-semibold">{{ app.reqs.length }}</span>
-      </div>
-      <div class="dh-card flex flex-col gap-1">
-        <span class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--ink-3)">
-          澄清中 (S1)
-        </span>
-        <span class="mono text-[24px] font-semibold">{{ clarifyingCount }}</span>
-      </div>
-      <div class="dh-card flex flex-col gap-1">
-        <span class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--ink-3)">
-          未澄清残余总数
-        </span>
-        <span class="mono text-[24px] font-semibold" :style="totalResidual > 0 ? 'color: var(--dot-open)' : ''">
-          {{ totalResidual }}
-        </span>
-      </div>
-      <div class="dh-card flex flex-col gap-1">
-        <span class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--ink-3)">
-          工作区数
-        </span>
-        <span class="mono text-[24px] font-semibold">{{ app.workspaces.length }}</span>
       </div>
     </div>
 

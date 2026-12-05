@@ -4,7 +4,7 @@
       class="flex flex-col overflow-hidden"
       :class="isFullscreen ? 'fixed inset-0 w-screen h-dvh z-[100]' : 'flex-1 min-h-0'"
       :style="
-        isFullscreen
+        isFullscreen || borderless
           ? 'background: var(--surface-0); border: none; border-radius: 0'
           : 'background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius)'
       "
@@ -247,6 +247,7 @@ const props = withDefaults(
     showTemplate?: boolean;
     centered?: boolean;
     allowFullscreen?: boolean;
+    borderless?: boolean;
   }>(),
   {
     placeholder: '像飞书文档 / Notion 一样直接输入内容，支持 # 标题、- 列表、- [ ] 验收清单、> 引用、``` 代码块…',
@@ -254,6 +255,7 @@ const props = withDefaults(
     showTemplate: false,
     centered: true,
     allowFullscreen: true,
+    borderless: false,
   },
 );
 

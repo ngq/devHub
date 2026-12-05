@@ -10,7 +10,7 @@ function applyThemeAttrs(style: UiStyle, scheme: ColorScheme) {
   document.documentElement.setAttribute('data-color-scheme', scheme);
 }
 
-const initStyle = (localStorage.getItem('devhub_ui_style') as UiStyle) || 'mono';
+const initStyle = (localStorage.getItem('devhub_ui_style') as UiStyle) || 'modern';
 const initScheme = (localStorage.getItem('devhub_theme') as ColorScheme) || 'system';
 applyThemeAttrs(initStyle, initScheme);
 

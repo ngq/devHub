@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" style="height: calc(100dvh - 134px)">
+  <div class="h-dvh flex flex-col overflow-hidden">
     <!-- Horizontal Group Rail (spec-clarify style) -->
     <nav
       class="shrink-0 flex flex-wrap items-center gap-1.5 px-4 py-1.5"

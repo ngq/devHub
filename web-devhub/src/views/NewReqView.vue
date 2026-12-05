@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 min-h-0 flex flex-col" style="height: calc(100dvh - var(--rail-height))">
+  <div class="h-dvh flex flex-col" style="background: var(--surface-0)">
     <!-- Full-Screen Document Top Bar -->
     <div
       class="shrink-0 px-4 py-2 flex items-center justify-between flex-wrap gap-2"
@@ -46,10 +46,11 @@
         />
       </div>
 
-      <div class="flex-1 min-h-0 flex flex-col px-4 pb-4">
+      <div class="flex-1 min-h-0 flex flex-col">
         <SmartDocEditor
           v-model="form.prd_md"
           show-template
+          borderless
           :min-height="420"
           :allow-fullscreen="false"
         />
