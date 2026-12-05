@@ -150,6 +150,7 @@ import { useRoute } from 'vue-router';
 import {
   Activity,
   ArrowLeft,
+  BookOpen,
   FileText,
   KanbanSquare,
   ListChecks,
@@ -173,11 +174,12 @@ const currentStageIdx = computed(() => {
 const nextStage = computed(() => STAGES[currentStageIdx.value + 1]);
 
 const stageTabs = computed(() => [
-  { to: `/reqs/${reqId.value}/clarify`, label: '① 澄清工作台', icon: MessageSquareText },
-  { to: `/reqs/${reqId.value}/artifacts`, label: '② 产物与评审', icon: FileText },
-  { to: `/reqs/${reqId.value}/plan`, label: '③ 实施切片', icon: ListChecks },
-  { to: `/reqs/${reqId.value}/workitems`, label: '④ 工位看板', icon: KanbanSquare },
-  { to: `/reqs/${reqId.value}/drift`, label: '⑤ 漂移与验收', icon: Activity },
+  { to: `/reqs/${reqId.value}/prd`, label: '① 需求文档 (PRD)', icon: BookOpen },
+  { to: `/reqs/${reqId.value}/clarify`, label: '② 澄清工作台', icon: MessageSquareText },
+  { to: `/reqs/${reqId.value}/artifacts`, label: '③ 产物与评审', icon: FileText },
+  { to: `/reqs/${reqId.value}/plan`, label: '④ 实施切片', icon: ListChecks },
+  { to: `/reqs/${reqId.value}/workitems`, label: '⑤ 工位看板', icon: KanbanSquare },
+  { to: `/reqs/${reqId.value}/drift`, label: '⑥ 漂移与验收', icon: Activity },
 ]);
 
 const suggestedSkillCmd = computed(() => {

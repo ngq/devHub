@@ -40,10 +40,10 @@
           </span>
         </div>
 
-        <button type="button" class="dh-btn dh-btn--sm" @click="openPrdDrawer">
+        <router-link :to="`/reqs/${reqId}/prd`" class="dh-btn dh-btn--sm">
           <FileText :size="13" />
-          <span>PRD 素材</span>
-        </button>
+          <span>PRD 文档</span>
+        </router-link>
         <button type="button" class="dh-btn dh-btn--sm" @click="showAssumptions = !showAssumptions">
           <Sparkles :size="13" />
           <span>假设 ({{ unverifiedAssumptions }})</span>

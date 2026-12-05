@@ -26,10 +26,20 @@ const router = createRouter({
       component: () => import('@/views/TokensView.vue'),
     },
     {
+      path: '/reqs/new',
+      name: 'req-new',
+      component: () => import('@/views/NewReqView.vue'),
+    },
+    {
       path: '/reqs/:reqId',
       component: () => import('@/views/ReqLayout.vue'),
-      redirect: (to) => `/reqs/${to.params.reqId}/clarify`,
+      redirect: (to) => `/reqs/${to.params.reqId}/prd`,
       children: [
+        {
+          path: 'prd',
+          name: 'req-prd',
+          component: () => import('@/views/PrdDocView.vue'),
+        },
         {
           path: 'clarify',
           name: 'req-clarify',

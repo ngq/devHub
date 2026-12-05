@@ -16,10 +16,10 @@
           <GitBranch :size="14" />
           <span>配置仓库</span>
         </router-link>
-        <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">
+        <router-link to="/reqs/new" class="dh-btn dh-btn--primary">
           <Plus :size="14" />
           <span>新建需求</span>
-        </button>
+        </router-link>
       </div>
     </div>
 
@@ -115,10 +115,10 @@
       <p class="mt-1 mb-4 text-[13px]" style="color: var(--ink-3)">
         先创建一个工作区与需求，即可开始澄清、代码接地与 8 阶段协同。
       </p>
-      <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">
+      <router-link to="/reqs/new" class="dh-btn dh-btn--primary">
         <Plus :size="14" />
         <span>新建第一个需求</span>
-      </button>
+      </router-link>
     </div>
 
     <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
