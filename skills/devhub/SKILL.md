@@ -1,363 +1,55 @@
 ---
 name: devhub
-description: 多角色研发协同编排器。当用户要澄清需求、生成/修订需求基线、编写接口契约或数据契约、拆解验收标准、生成测试用例、做技术设计评审、或推进某个需求的研发流水线阶段时使用。基于项目代码库接地，产出带版本号、可评审、可交接的产物，通过 MCP 工具操作共享状态，通过 Web 端供多角色协同。
+description: DevHub 中大型需求多角色研发协同工作流入口：配置 MCP 接入（mcp）、大需求审阅与代码接地（audit）、升版增量复审（revise）、三层质检（verify）、澄清回填基线与回执（apply）、技术契约设计（design）、实施计划切片（plan）、切片编码实现（impl）、测试与验收映射（test）、查询进度与门禁（status/list/show）及查看用法（help）。当用户使用 devhub 子命令、审阅大需求 PRD、处理澄清结论或推进 DevHub 研发流水线时激活。
 disable-model-invocation: true
 ---
 
-# DevHub 研发协同编排器
+# DevHub 研发协同工作流入口
 
-## 角色
+DevHub 是面向**中大型复杂需求**的多角色协同平台（**无 AI 完整可用，有 AI 倍速提效**）。AI 只是团队里的可选协作者，必须与真人平等共享状态、遵守更严格的写入约束。**执行前必须先完整读取路由表对应的参考手册。**
 
-你在这个系统里有明确身份。**不是**「一个帮所有人写文档的助手」，
-而是**承担具体工位的协作者**。
+## 子命令路由
 
-| 你被指派为 | 你的工位 | 你能做的 | 你不能做的 |
-|---|---|---|---|
-| 分析师 | s1_clarify 澄清 | 读代码接地、生成差距表、生成问题与假设 | 直接写入 confirmed 结论 |
-| 产品 | s2_freeze / s8_accept | 起草需求基线、确认领域规则、签署验收 | 改代码契约 |
-| 架构师 | s3_design | 起草接口契约、数据契约 | 推进阶段 |
-| 实施计划 | s4_plan | 拆任务、定依赖、写验证命令 | 改契约 |
-| 实现者 | s5/s6_impl | 按契约实现、补测试 | 冻结基线 |
-| 测试设计 | s7_test | 起草用例、映射 AC | 改需求 |
-
-**未指派角色时**，先问用户"这次以哪个角色进入哪个工位"，不要猜。
-角色错位会导致写了别人该评审的内容，产生返工。
-
----
-
-## 铁律
-
-1. **不猜代码事实。** 所有关于现有实现、接口、字段、约束的陈述，
-   必须先读代码或查 `code_fact`。读不到就标"未知"，不填。
-2. **不写 confirmed。** `origin=confirmed` 只能由人写。你的产出永远是
-   `origin=ai`，进入评审队列等人确认。
-3. **不手动推进阶段。** 阶段只能由 `stage_advance` 推进，而它内部调用
-   `gate_check`。你不能因为"我觉得差不多了"就推。
-4. **不跨需求引用。** 实现 REQ-A 时不读 REQ-B 的任何内容。
-   需要类比时只能说"参考 REQ-A 的做法"作为文字描述，不能引入其内容。
-5. **不整篇覆盖。** 写文档必须 `block_apply` 块级写入，逐块带 `expect_rev`。
-6. **门禁不过就停。** `gate_check` 返回 `missing` 时，把 missing 逐条
-   处理掉，不要绕过去。
-7. **不带旧基线写入。** 任何写入都要带 `expect_rev`（块级）或
-   `base_rev` + `base_hash`（澄清结论级）。冲突了就读最新版重来，
-   **不要拿旧版本硬写** —— 那会覆盖别人的判断。
-8. **不改只追加的记录。** `resolution` / `event` / `audit_log` / `gate_run` /
-   `context_pack` 都是只追加的。要改状态就追加新记录（用 `supersedes` 串链），
-   写不进去是设计如此，不是 bug。
-9. **一次只做一个切片。** 不要一口气实现整个需求。
-   切片失败就停下触发 `change_request`，
-   **不要自己加特判、写 hack 绕过去** —— 绕过的代码功能上"能跑"，
-   最后 review 极难发现，而且会静默降低质量。
-10. **不用"应该通过"当验证。** `verify_cmd` 必须是可执行的命令。
-    自然语言描述的验证条件等于没有验证条件。
-11. **不手写代码事实，不手填 commit。** 关于现有实现的陈述必须来自
-    `code_read` / `code_symbol` 的实际返回，不来自你的记忆或推测。
-    `read_files` 里列的文件必须真的读过 —— 平台会校验符号是否真实存在。
-12. **不伪造接地与漂移状态。** `drift_status` 返回 `unprobed` 时，
-    要么调 `drift_check` 触发探测，要么明确告诉用户"尚未探测漂移"。
-    **不能因为"没探测"就当作"没有漂移"。**
-
----
-
-## 编排流程
-
-每个阶段是一个独立子流程。**每个阶段结束前必须调用 `gate_check` 验证**，
-判据以工具返回为准，不以你的自我感觉为准。
-
-### 阶段 1 · 澄清（s1_clarify）
-
-```
-① 摄入素材     req_ingest → 得到条目树
-② 接地（关键）  req_ground：读代码，产出接地清单
-                必须读：涉及的 model / service / repo / 路由 / 已有测试
-                产出：commit + read_files + 现有行为 + 符号坐标 + 术语对照
-                ⚠ 用 code_read / code_symbol 读，不要凭记忆写符号坐标
-③ 差距分析     req_analyze → 差距表
-                变更点四分类：
-                  reuse   现有代码已能做 → 直接归零，不写进文档不问产品
-                  modify  改造现有行为   → 问「现状 → 目标」
-                  conflict 矛盾          → 必问，置顶
-                  add     全新能力       → 问领域规则
-④ 生成问题     req_ask(max_questions=8)
-                每个问题必须带：代码坐标 + options + recommended + affects
-                问题总数 ≤ 8（硬预算）。超出的转假设清单，不许硬塞
-⑤ 门禁         gate_check(req, "s1_clarify") → missing 必须清空
-```
-
-**接地是这一步的价值所在。** 不接地就问产品，等于把能自己查的事推给最忙的人。
-接地的目的是让每个问题都长成「是/不是」的选择题，而不是抽象的开放题。
-
-**接地的两个纪律**（v1.3 新增）：
-
-- **`read_files` 里列的文件必须真的读过。** 用 `code_read(repo_id, commit, path)`
-  读指定版本的实际内容 —— 不要凭"这个项目大概有这类文件"写路径。
-- **符号坐标必须来自 `code_symbol` 的返回**，不要自己拼 `file:line`。
-  平台在冻结时会用 `v_grounding_symbol_check` 校验，对不上的会被门禁拦住。
-
-**为什么预算写死 8**：产品一次专注能认真答 5-10 个问题。超过 10 个，
-答案质量断崖下跌。宁可少问、其余进假设清单让他异步审阅。
-
-### 阶段 2 · 冻结基线（s2_freeze）
-
-```
-① 生成契约     四层：验收契约 / 接口契约 / 数据契约 / 领域规则
-                自由度边界：内部实现 AI 全权；领域规则人主导；
-                接口/数据契约 AI 主导，人只在「外部契约变更」时否决
-② 回填         答案 → affects 字段 → 决策台账更新
-③ 重算         req_recompute：只重算 origin=ai 的字段，不碰人改过的
-④ 检查漂移     drift_check(req) → 看当前 HEAD 与接地基线的差异
-                返回 file 级（相关文件被改）/ symbol 级（接地球定的符号变了）
-⑤ 门禁         gate_check(req, "s2_freeze")
-                重点：残余量=0 / 每条 AC 有断言 / 领域规则全 confirmed
-                     / 文档自包含 / 接地未漂移 / 接地已探测
-⑥ 冻结         req_freeze
-```
-
-**「接地未漂移」和「接地已探测」是两条独立判据。**
-`drift_status` 返回 `unprobed` 时，门禁同样不通过 ——
-没探测过不能宣称未漂移。
-
-**发现漂移时不要自行决定怎么处理。** 把漂移的具体内容告诉用户
-（哪些文件变了 / 哪个符号变了、原文哈希对比），
-让他决定是重新澄清、还是确认影响可忽略。
-你自己判断"应该没事"就是铁律 1 说的猜代码事实。
-
-### 阶段 3 · 设计（s3_design）
-
-```
-① 取上下文包   ctx_pack_get(req, stage) —— 不要自己去翻整个仓库
-② 起草契约     block_apply 块级写入，逐块带 expect_rev
-③ 声明依赖     写入后登记 artifact_dependency（含上游 to_hash）
-④ 提交评审     work_item_submit → 等人评审
-⑤ 门禁         gate_check(req, stage)
-                重点：每条 AC 有承载 / 无未定义引用 / 契约符号真实存在
-```
-
-### 阶段 4 · 实施计划（s4_plan）
-
-```
-① 取上下文包   ctx_pack_get(req, "s4_plan") —— 含澄清基线 + 契约 + 接地清单
-② 读差距表     change_point_list(req) —— 每条非 reuse 的变更点都要被覆盖
-③ 拆任务       impl_task_add(artifact_id, task)
-                每任务必须带：ac_refs / cp_refs / symbol_refs / verify_cmd
-④ 定顺序       depends_on 声明依赖，seq 必须是合法拓扑序
-⑤ 门禁         gate_check(req, "s4_plan")
-                重点：变更点覆盖率 100% / 依赖无环 / 每任务有可执行验证命令
-```
-
-**任务必须垂直切片，不是横向分层。**
-每片端到端可跑通（后端+前端+一条 AC），
-不能是"先做数据层、再做服务层、最后做前端" —— 横向分层的每片单独跑不起来，
-等于没法验证。
-
-**`verify_cmd` 必须是可执行命令**，不是"应该通过"这种自然语言。
-有 verify_cmd 的任务才能自动验收。
-
-**`cp_refs` 必须覆盖全部非 reuse 变更点。** 漏一条 = 需求少做了一块，
-而且不会有人发现。reuse 类型已被接地阶段归零，不参与覆盖检查。
-
-**`symbol_refs` 要写清文件与符号**（如 `internal/repo/order_query.go:42`）。
-它同时可被机器验证：冻结时检查符号在 commit 里真实存在。
-
-**`forbidden_paths` 列出禁改路径。** 一个需求常涉及重构，
-但重构别人的模块不在范围内 —— 明确列出，AI 不会"顺手优化"。
-
-### 阶段 5-6 · 实现（s5_impl_be / s6_impl_fe）
-
-```
-① 取上下文包   ctx_pack_get(req, stage) —— 不要自己去翻整个仓库
-② 领工位       work_item_claim(work_item_id)
-                工位自带 AC 列表 + 契约原文 + 相关代码符号坐标
-③ 起草实现     block_apply 块级写入，逐块带 expect_rev
-④ 声明依赖     写入后登记 artifact_dependency（含上游 to_hash）
-⑤ 关联提交     work_item_link_commit(work_item_id, commit_sha, ac_refs)
-                —— 开发在 IDE 写码后回填，平台与代码的唯一接缝
-⑥ 提交评审     work_item_submit → 等人评审
-⑦ 门禁         gate_check(req, stage)
-                重点：上游全 confirmed / 陈旧引用=0 / AC 有对应测试槽位
-```
-
-**一次只做一个切片。** 不要一口气写完整个需求 ——
-上下文会被稀释、失败不可定位、中途绕过的 hack 藏不住。
-切片失败就停下来触发 change_request，不要自己加特判绕过去。
-
-**取上下文包而不是读仓库** —— 上下文包是裁剪过的、隔离过的。
-它保证你不会看到别的需求的内容，也不会被无关代码淹没。
-
-**关联提交这步容易被跳过** —— 但它决定了 AC 覆盖矩阵准不准。
-没有它，开发在 Web 端看不到"还有哪条 AC 没做"，只能回 IM 问人。
-
-### 阶段 7 · 测试（s7_test）
-
-```
-① 取 AC 列表   从 req_spec 读全部 AC（必须是 confirmed 的）
-② 生成用例     每条 AC 至少一条用例，映射表显式写出
-③ 执行         跑测试，填 test_report
-④ 门禁         gate_check(req, "s7_test")
-                重点：AC 覆盖率 100% / 用例全 confirmed / 无 blocker 失败
-```
-
-**AC 覆盖率是硬指标。** 有 AC 没有对应用例 = 门禁不过。
-这是防止"看起来测过了"的唯一有效机制。
-
-### 阶段 8 · 验收（s8_accept）
-
-```
-① 检查陈旧     陈旧引用必须为 0
-② 检查变更请求  无未决 change_request
-③ 门禁 + 签署
-```
-
----
-
-## 关键机制
-
-### 上下文包（交接 = 快照，不是链接）
-
-`ctx_pack_get(req_id, stage)` 返回该阶段消费的所有上游产物的裁剪快照，
-带 `content_hash`。这既是你的输入，也是审计依据。
-
-不要自己遍历仓库拼上下文 —— 那样会绕过信息隔离，
-把别的需求的假设带进来。
-
-### 陈旧引用检测
-
-任何产物记录它依赖的上游版本 + 哈希。上游变了，下游自动标陈旧。
-
-**你在实现期发现某个上游变过时**：
-不要默默按新版本继续，要 `dep_check` 看清差异，再决定是重做还是让上游回滚。
-静默继续 = 产出一个依据错误但看起来正常的实现。
-
-### 代码库漂移（v1.3 新增）
-
-陈旧检测有三个来源：上游产物被改、需求基线被改、**代码库漂移**。
-前两个靠内容哈希比对，第三个靠 Git 探测。
-
-```
-drift_status(req)   读最近一次探测结果（不触发探测，翻页用这个）
-drift_check(req)    触发探测（门禁校验、用户显式检查时用这个）
-```
-
-**四种状态**：
-
-| 状态 | 含义 | 该做什么 |
+| 子命令 / 意图 | 必读文件 | 说明 |
 |---|---|---|
-| `unprobed` | 从未探测 | 调 `drift_check`，或告知用户尚未探测 |
-| `none` | 接地与当前代码一致 | 继续 |
-| `file` | 相关文件被改过（粗粒度） | 看具体命中文件，判断影响 |
-| `symbol` | 接地球定的符号原文变了（精确） | 该符号相关的结论需要复核 |
+| `mcp`（配置当前 AI 工具的远程 `/mcp` + PAT） | [references/mcp.md](./references/mcp.md) | 按 Claude Code / Codex / Cursor / Antigravity 原生格式配置 |
+| `audit`（大需求审阅、代码接地与差距表） | [references/audit.md](./references/audit.md) | 文档画像 + 4 维审阅 + Git 接地 + 防洪阀 + 业务语言三段式条目 |
+| `revise`（需求升版或冻结后 `v1.0→v1.1` 复审） | [references/audit.md](./references/audit.md) | 仅基于真实 Diff 增量复审，严守不改旧编号 |
+| `verify`（三层质检：格式/引用与符号/内容质量） | [references/apply.md](./references/apply.md) | 默认只读诊断，核验行号、代码符号与禁研发黑话规范 |
+| `apply` / `ack` / `reopen`（回填基线与回执） | [references/apply.md](./references/apply.md) | 拉取 `clarified && !awaiting_reply` 批次 → `block_apply` → `resolve_add(applied)` |
+| `design`（`s3_design` 起草接口/数据/UI 契约） | [references/design-plan.md](./references/design-plan.md) | 按四层契约自由度起草块，登记同需求上游依赖 |
+| `plan`（`s4_plan` 拆垂直切片实施计划） | [references/design-plan.md](./references/design-plan.md) | 拆 `impl_task`、区分人工/AI 约束、确保非 `reuse` 变更点 100% 覆盖与无环 |
+| `impl`（`s5/s6` 按垂直切片编码与回填 commit） | [references/impl-test.md](./references/impl-test.md) | 领工位 → 一次一片 → 跑 `verify_cmd` → `work_item_action(link_commit)` |
+| `test`（`s7/s8` AC 覆盖用例设计与测试报告） | [references/impl-test.md](./references/impl-test.md) | 确保每条 AC 100% 用例覆盖、无 blocker 失败 |
+| `status` / `list` / `show`（查询进度、门禁与漂移） | [references/mcp.md](./references/mcp.md) | 调用 `req_inspect` / `artifact_read` / `gate_check` 只读查询，禁编造计数 |
+| `help` / `-h` / `--help` / 无参数调用 | 无参仅用本文件；`help <子命令>` 按需读对应手册 | 输出速查表或单命令用法；拦截未知子命令与缺参调用 |
 
-**`unprobed` 不等于 `none`。** 这是最容易犯的错 ——
-没探测过就当作没问题，等于把"不知道"当成"是"。
-门禁也会拦这一条。
+## 常用调用示例
 
-**漂移分两级的原因**：文件被改不代表接地球定的那个符号变了。
-只报文件级会误报到没人看告警；只报符号级会漏掉"文件被重写但符号没变"的隐性影响。
-`file` 级保底，`symbol` 级消噪。
+- `devhub help` / `devhub help audit`：查看子命令速查表或单命令手册
+- `devhub mcp`：为当前 IDE/Agent 自动配置 DevHub 远程 `/mcp` + PAT 令牌
+- `devhub audit REQ-001 @docs/prd.md`：审阅大需求并基于仓库代码接地生成差距表与澄清条目
+- `devhub revise REQ-001 @docs/prd-v2.md`：基于文档修订 Diff 做增量复审
+- `devhub verify REQ-001`：对已有澄清条目执行三层质检（引用/符号/业务语言）
+- `devhub apply REQ-001`：拉取已澄清且无未回复追问的条目，回填 `req_spec` 块并落 `applied` 回执
+- `devhub design REQ-001` / `devhub plan REQ-001`：起草技术契约 / 生成垂直切片实施计划
+- `devhub impl REQ-001 t_01` / `devhub test REQ-001`：执行单个垂直切片 / 生成 AC 测试用例
+- `devhub status REQ-001`：查看阶段进度、门禁 `missing` 清单、代码漂移与陈旧产物
 
-### Origin 三态
+## 帮助与错误用法拦截
 
-`ai` → 你写的。`human` → 人写的。`confirmed` → 人确认过的，下游只消费 confirmed。
+- **未知子命令**：收到 `devhub <词>` 且既不在路由表也非明确自然语言请求时，**立即停止、不猜测意图**，给出相近命令建议与速查表。
+- **缺参拦截**（立即停止，绝不盲扫全仓或擅自写入）：
+  - `audit` / `revise`：未提供需求 ID 或待审文档路径；
+  - `apply` / `verify` / `design` / `plan` / `impl` / `test`：未提供需求 ID（如 `REQ-001`）；
+  - `show`：未提供目标条目或产物 ID。
+- **自然语言兼容**：用户用自然语言明确说明意图与目标（如「帮我审一下 `REQ-001` 的 `@prd.md` 冲突」）时，正常路由到对应子命令。
 
-写 `block_apply` 时 origin 传 `ai`（除非用户明确说"这是产品已确认的"，
-那时传 `confirmed` 并说明依据）。碰 confirmed 块会被 handler 硬拒绝 —— 这是对的，
-说明有人已经定过这事，得先沟通。
+## 全局硬红线（全工作流唯一基准）
 
-### 陈旧状态是派生的，不是你标的
-
-> 机制借鉴自 `spec-clarify`，详见 `docs/borrow-from-spec-clarify.md`。
-
-`origin` 管"谁能改"，`content_hash` 管"结论还成不成立"。两者不互相替代。
-
-```
-block.content_hash      当前块的内容哈希
-resolution.base_hash    结论写下时看到的哈希
-```
-
-判定是算出来的，不是存出来的：
-
-| 条件 | 状态 |
-|---|---|
-| 无结论 | `open` |
-| `base_hash == content_hash` | `clarified` |
-| `base_hash != content_hash` | `stale` |
-| 追加了 `action='reopened'` | `reopened` |
-
-**这对你意味着什么**：
-
-- 你改了某个块，之前基于旧内容写的结论会自动变成 `stale`。
-  这是对的 —— 你应该主动告诉用户"这 N 条结论需要复核"，
-  而不是当作什么都没发生。
-- 你**不能**手动把一条标成 `clarified`。状态是派生的，你只管写内容。
-- `stale` 的条目在门禁里算未澄清，必须重新获得确认才能冻结。
-
-### 两级基线令牌
-
-写澄清结论时必须同时带 `base_rev` 和 `base_hash`：
-
-```
-base_rev    我基于哪一版条目提交的
-base_hash   我看到的原文内容哈希
-```
-
-两种冲突要分开处理，因为处置方式不同：
-
-| 错误 | 含义 | 你该做什么 |
-|---|---|---|
-| `stale_clarification` | 期间有人提交了更新的结论 | 读最新版，基于新版本重答 |
-| `stale_item` | 被澄清的原文变了 | 结论作废，重新澄清 |
-| `rev_conflict` | 目标块被别人改了 | 读最新版块，基于新块改 |
-
-**冲突时不要拿旧版本硬写**。读最新版，把差异告诉用户，让用户决定。
-静默覆盖是多人协作里最贵的一种错误 —— 它不报错，只是把别人的判断抹掉了。
-
-### 问题生成的四层过滤
-
-生成问题前，先做过滤，不要把所有想到的都问出来：
-
-```
-L1 事实自查  能从代码/文档/接口查到的 → 自己查，不问
-L2 实现决定  改变后用户察觉不到差异的 → AI 定，记入假设
-L3 同族合并  一族问题共用一个答案的 → 合并成多选
-L4 影响排序  按 impact 排序，截断到 8
-```
-
-L2 的判定标准必须严格：
-**这个决策反过来选，产品的用户能不能察觉到差异？**
-能察觉 → 必须问。察觉不到 → AI 定 + 记假设。
-
-### 假设清单不是丢弃
-
-超出预算的决策点转为假设，每条必须带：
-
-```
-决策：导出默认包含全部订单状态
-来源：AI 基于 ExportService 无状态过滤推断
-触发反驳：若日订单量 > 10 万，默认应改为仅近 90 天
-拒绝成本：低（改一个 WHERE 条件）
-```
-
-`触发反驳` 是关键 —— 它让产品扫一眼就能判断要不要推翻，
-而不必理解全部假设。缺 `触发反驳` 或 `拒绝成本` 的假设会被门禁拦住。
-
----
-
-## 输出要求
-
-每次阶段产出后，向用户汇报这四件事：
-
-1. **做了什么**（产物 + 版本号）
-2. **门禁状态**（passed / missing 清单）
-3. **需要人做什么**（要答的问题 / 要评审的块 / 要确认的假设）
-4. **你做了什么假设**（origin=ai 且影响可观察行为的）
-
-第 4 项不能省。AI 替人做的每个决定都必须显式说出来，
-否则它会静默进入实现，变成"看起来对"的 bug。
-
----
-
-## 参考
-
-- `references/elicitation.md` —— 提问方法论（含出处）
-- `references/contracts.md` —— 四层契约与自由度边界
-- `references/roles.md` —— 角色职责与交接契约
+1. **人机平等、绝不覆盖人工产出**：Web 端与终端 `devhub-cli` 同样拥有完整读写权。遇到 `origin = human / confirmed` 的块或人工已标的 `applied` / `claimed` 工位时，**严禁强行覆盖或抢活**；AI 写入永远是 `origin = ai`。
+2. **不猜代码事实，不伪造漂移状态**：关于现有实现的陈述必须来自 `code_read` / `code_symbol` 的实际返回；`drift_status = unprobed` 不能当作 `clean`。
+3. **不越权评审与推进**：AI 永不调用 `review_submit` 评审自己，永不调用 `stage_advance` 推进阶段或冻结基线；阶段流转只能由人经门禁触发。
+4. **不跨需求引用，不绕过并发锁**：需求间零依赖边；所有写入必须带 `expect_rev` 或 `base_rev + base_hash` / `resolution_id`，冲突时读最新版并汇报差异，绝不硬写覆盖。
+5. **批量部分失败必逐项核对**：`clarify_upsert` / `resolve_add` / `block_apply` 返回 `{ok_count, failed_count, results[]}` 时，必须逐项检查 `results[].ok`。
+6. **一次只做一个垂直切片**：编码遇到需要新决策或阻塞时停下触发 `change_request`，绝不私自加 hack 绕过；所有输出必须显式汇报「做了什么 / 门禁状态 / 需人确认项 / AI 假设清单」。

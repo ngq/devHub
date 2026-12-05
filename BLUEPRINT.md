@@ -1,6 +1,6 @@
 # DevHub 完整技术与落地方案（定调稿）
 
-> 版本：v2.0 · 2026-12-05 · 状态：**已定调（基于 `ngq/admin-platform` + PostgreSQL 16 + Vben Admin）**
+> 版本：v2.1 · 2026-12-05 · 状态：**已定调（人机平等 · 无 AI 完整可用，有 AI 倍速提效）**
 >
 > **本文档定位**：面向 AI 编程实施的**完整技术与架构蓝图**。以 `github.com/ngq/admin-platform` 为前后端工程底座，整合 `SOLUTION.md`（产品与价值）、`DESIGN.md`（机制规格）、`schema.sql`（数据模型）以及 `spec-clarify v0.7.5+` 的大需求澄清与实战经验，形成可直接进入迭代 0 实施的唯一权威规格。
 
@@ -12,8 +12,8 @@
 |---|---|---|---|
 | D1 | **产品定位与边界** | **仅面向中大型复杂需求的团队共享研发平台（内网常驻 + Docker/K8s）** | 小需求/小改动直接走 IDE + AI，不进平台；DevHub 专注解决大需求的多角色交接损耗、上游漂移与 AI 中途偏航，保持完整 8 阶段模型纯粹一致。 |
 | D2 | **工程底座与技术栈** | **基于 `ngq/admin-platform`：`Go 1.26` + `gorp` + Gin + GORM + Goose（PostgreSQL 16+）+ Wire + Casbin + 官方 `go-sdk`（MCP）+ Vue 3 Vben Admin** | 直接复用成熟的 IAM（用户/部门/角色/菜单/按钮/API 权限）、Casbin、JWT、操作/登录审计日志、Goose 迁移、Wire 注入、架构守卫测试与 Vben Admin 前端底座，省去 30%–40% 基础设施造轮子；PostgreSQL 原生支持 `JSONB` + GIN 索引与行级 MVCC。 |
-| D3 | **入口划分** | **Web 端（Vben Admin）是全角色统一工作台，MCP/CLI 是并行通道** | IDE 生产代码，Web 消费协作信息（读契约/评审/确认/处理陈旧），MCP/CLI 负责 AI 编排与批量写入。**核心原则：所有结构化录入由 AI 通过 MCP 完成，人在 Web 端只做高杠杆决策（答选择题/审假设/点确认）。** |
-| D4 | **门禁策略** | **硬门 + 软提醒 + `file` 级漂移显式豁免** | 不可协商项做硬门（残余量 = 0、陈旧引用 = 0、`unprobed`、`symbol` 级漂移、领域规则全 confirmed、跨需求依赖 = 0、AC/变更点覆盖）；对 `file` 级漂移提供「人工确认无影响并留痕」的豁免机制，防止改无关注释卡死需求。 |
+| D3 | **入口划分与人机平等** | **无 AI 完整可用，有 AI 倍速提效：Web + CLI 面向真人全流程完整读写，MCP + Skill 面向 AI 加速** | AI 编程只是实现方式之一，不是必须前提。真人在 Web/CLI 可独立完成建条目、Markdown 导入/编辑、改契约、拆任务、手动标 `applied`、领工位、关联 commit 与评审；AI 走同一套 Service 做加速，但受更严安全锁（`origin=ai`、不可评审与推进）。 |
+| D4 | **门禁策略** | **硬门 + 软提醒 + `file` 级漂移豁免 + 人机差异化约束** | 1) 不可协商项做硬门（残余量 = 0、陈旧引用 = 0、高优条目澄清且已合入、领域规则 confirmed、跨需求依赖 = 0）；2) **Git 漂移门禁仅在需求已绑定代码接地时硬拦**（不卡纯业务讨论期需求）；3) `s4_plan` 的 `verify_cmd`/`symbol_refs` 对 **AI 任务为硬门**，对**人工任务为软提醒**；4) `file` 级漂移支持人工豁免留痕。 |
 | D5 | **Git 探测位置** | **服务侧直连只读镜像为主 + 本机 `devhub-cli` 代理探测上报为辅（双模同表）** | 若中心服务可挂载/拉取只读仓库镜像，Web 端点「检查漂移/冻结」可立即执行，产品无需等开发开电脑；同时保留本机 `devhub-cli mcp --server` / `devhub-cli probe` 上报路径（`repo.probe_mode = local \| server \| remote`），表结构完全一致。 |
 | D6 | **符号级漂移精度** | **`SymbolExtractor` 插件接口：Go 用 `go/ast` 精确提取，非 Go 降级为 `git grep` + `file` 级保底** | 不在 v1 引入多语言重型 AST/LSP 依赖；Go 仓库通过标准库获得函数/结构体级精确源码哈希（行号位移不误报），其他语言平滑降级。 |
 | D7 | **身份与鉴权** | **复用 `admin-platform` `iam`（JWT + Casbin 多角色）+ 扩展 AI 账号类型 + PAT 个人访问令牌（`dh_pat_...`）** | 不建两套用户表。Web 端沿用现有 JWT + Casbin；MCP 远程模式强制使用绑定 `iam` 用户的 PAT（`Authorization: Bearer dh_pat_...`），库里只存 `sha256(token)`，**最终权限 = `token.scopes ∩ 用户角色`**，账号停用或吊销即时失效。 |
@@ -170,9 +170,9 @@ devHub/
 | 阶段 | 硬门判据（`missing`，任一不满足则拦截） | 软提醒（`warnings`） |
 |---|---|---|
 | `s1_clarify` | 1. 至少存在 1 条 `grounding` 且 `read_files` 非空<br>2. 澄清条目均已标注模块分组与严重度（`阻塞/高/中/低`），每道问题均有 `options`、`affects`、`recommended`<br>3. 所有 `assumption` 均有 `trigger_cond` 与 `cost_if_wrong` | 单批次阻塞/高优未决条目过多（提示按模块分批） |
-| `s2_freeze` | 1. `v_req_residual.residual_count == 0`<br>2. `v_entry_state` 中所有 `阻塞/高` 严重度条目均满足 `state = clarified && applied = true && awaiting_reply = false`，全需求无 `stale` 或 `reopened` 条目<br>3. `req_spec` 领域规则块（`anchor` 以 `rules.` 开头）全部 `origin = confirmed`<br>4. 每条 AC 块（`ac.*`）包含可执行断言标记<br>5. 文档自包含：扫描所有 block 无跨需求依赖链接<br>6. `v_code_drift` 无 `unprobed`、无 `symbol` 漂移；`file` 级漂移若无对应 `drift_waiver` 则拦截<br>7. `v_grounding_symbol_check` 无 `missing` / `no_evidence` | 存在低严重度 `awaiting_reply = true` 的追问；或存在 `status = open` 的低风险假设 |
-| `s3_design` | 1. 每条 AC 在 `api_contract` / `data_contract` / `ui_spec` 中至少有一处承载引用<br>2. 设计契约所有 block 均已 `confirmed`<br>3. 契约引用的代码符号在 `code_fact` 中存在 | `ui_spec` 尚未关联前端负责人 |
-| `s4_plan` | 1. `v_impl_cp_uncovered` 为空（差距表非 `reuse` 变更点 100% 覆盖）<br>2. `impl_task` 依赖图无环（Kahn 算法 / PG 递归 CTE 检测）且 `seq` 符合拓扑序<br>3. `v_impl_task_verifiability` 全部为 `ok`（有 `verify_cmd` + `symbol_refs` + `ac_refs`）<br>4. 所有任务 `slice_type = vertical`<br>5. `impl_plan` 产物已评审通过 | 单切片关联 AC 超过 3 条 |
+| `s2_freeze` | 1. `v_req_residual.residual_count == 0`<br>2. `v_entry_state` 中所有 `阻塞/高` 严重度条目均满足 `state = clarified && applied = true && awaiting_reply = false`，全需求无 `stale` 或 `reopened` 条目<br>3. `req_spec` 领域规则块（`anchor` 以 `rules.` 开头）全部 `origin = confirmed`<br>4. 每条 AC 块（`ac.*`）包含可执行断言标记<br>5. 文档自包含：扫描所有 block 无跨需求依赖链接<br>6. **若已绑定代码接地**：`v_code_drift` 无 `unprobed`、无 `symbol` 漂移、`file` 级漂移须已豁免，且 `v_grounding_symbol_check` 全部 `ok` | 尚未绑定代码接地（纯业务期可放行）；存在低严重度 `awaiting_reply` 追问或 `open` 假设 |
+| `s3_design` | 1. 每条 AC 在 `api_contract` / `data_contract` / `ui_spec` 中至少有一处承载引用<br>2. 设计契约所有 block 均已 `confirmed`<br>3. 若已绑定代码接地，契约引用的代码符号在 `code_fact` 中存在 | `ui_spec` 尚未关联前端负责人 |
+| `s4_plan` | 1. 若存在差距表，`v_impl_cp_uncovered` 为空（非 `reuse` 变更点 100% 覆盖）<br>2. `impl_task` 依赖图无环且 `seq` 符合拓扑序<br>3. **指派给 AI 的任务**必须满足 `v_impl_task_verifiability = ok`（有 `verify_cmd` + `symbol_refs` + `ac_refs`）且 `slice_type = vertical`<br>4. `impl_plan` 产物已评审通过 | 人工任务缺少 `verify_cmd`/`symbol_refs`；单切片关联 AC 超过 3 条 |
 | `s5_impl_be` / `s6_impl_fe` | 1. 依赖的所有上游产物 `origin = confirmed`<br>2. `v_stale_artifact` 中无本产物的陈旧依赖<br>3. `v_ac_impl_coverage` 中本端负责的 AC 均有至少 1 个已验证的 `work_item_commit`（commit 经 `git cat-file` 确认存在） | 存在未解决的 `review_comment` |
 | `s7_test` | 1. 每条 AC 被至少 1 条 `test_case` 块覆盖<br>2. `test_case` 全部 `confirmed`<br>3. `test_report` 无 blocker 级失败 | 存在非 blocker 级失败 |
 | `s8_accept` | 1. `v_stale_artifact` 全需求陈旧引用 = 0<br>2. 无 `status = open` 的 `change_request`<br>3. `acceptance` 产物已由 `product` 角色 `confirmed` | — |
@@ -244,6 +244,17 @@ devHub/
 | `/devhub/reqs/:id/plan` | **实施计划视图** | 垂直切片拓扑图、变更点覆盖率（`v_impl_cp_uncovered`）、每任务 `verify_cmd` 与 `symbol_refs` |
 | `/devhub/workitems` | **开发工位与 AC 矩阵** | 领工位、一键复制裁剪版 `ctx_pack`、关联 commit、查看 `v_ac_impl_coverage` / `v_code_anchored_review` |
 | `/devhub/tokens` | **个人 PAT 与 MCP 配置** | 创建/吊销 `dh_pat_` 令牌，一键复制 Claude Code / Codex / Cursor / Antigravity 即用 MCP 配置 |
+
+### 5.3 双层命令体系（终端 CLI + AI Skill 路由）
+
+1. **终端原生 CLI（`devhub-cli`，纯人工开发与 CI 零 AI 依赖可用，支持 `--json`）**：
+   - 配置与接入：`devhub login`、`devhub mcp --print-config --format <claude|codex|cursor|antigravity>`、`devhub skill install|check`
+   - 查询与导出：`devhub status [REQ]`、`devhub list`、`devhub show <id>`、`devhub export <req|artifact> [-o file.md]`
+   - 探测与回填：`devhub probe <REQ>`、`devhub ack <entry>`、`devhub link-commit <work_item> <sha>`
+2. **AI 对话 Skill 路由（`skills/devhub/SKILL.md` 极简总路由 + 6 份按需加载实操手册）**：
+   - `devhub help [子命令]` / `devhub mcp` / `devhub status|list|show`
+   - 澄清闭环：`devhub audit <REQ> @prd.md`、`devhub revise <REQ> @prd-v2.md`、`devhub verify <REQ>`、`devhub apply <REQ>`
+   - 下游研发链：`devhub design <REQ>`、`devhub plan <REQ>`、`devhub impl <REQ> [task]`、`devhub test <REQ>`
 
 ---
 
