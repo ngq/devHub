@@ -11,6 +11,10 @@
         </p>
       </div>
       <div class="flex items-center gap-2">
+        <router-link to="/guide" class="dh-btn">
+          <BookOpen :size="14" />
+          <span>使用文档</span>
+        </router-link>
         <router-link to="/workspace" class="dh-btn">
           <GitBranch :size="14" />
           <span>配置仓库</span>
@@ -18,6 +22,45 @@
         <router-link to="/reqs/new" class="dh-btn dh-btn--primary">
           <Plus :size="14" />
           <span>新建需求</span>
+        </router-link>
+      </div>
+    </div>
+
+    <!-- Collapsible Quick Start Guide Strip on Home -->
+    <div v-if="!guideHidden" class="dh-card dh-card--muted p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div class="flex items-center gap-2">
+          <span class="dh-tag dh-tag--accent">新手引导</span>
+          <span class="text-[13.5px] font-semibold">4 步跑通中大型需求协同（支持 IDE MCP 与 Web AI 实时读源码）</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <router-link to="/guide" class="dh-btn dh-btn--ghost dh-btn--sm" style="color: var(--accent)">
+            <span>查看完整使用文档</span>
+            <ArrowRight :size="13" />
+          </router-link>
+          <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="hideGuide">收起</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <router-link to="/workspace" class="dh-card dh-card--interactive p-3 flex flex-col gap-1">
+          <span class="mono text-[10.5px] font-semibold" style="color: var(--accent)">01 · 仓库接地</span>
+          <span class="text-[13px] font-medium">登记 Git 只读镜像</span>
+          <span class="text-[11.5px]" style="color: var(--ink-3)">填远程地址自动拉取全部分支</span>
+        </router-link>
+        <router-link to="/reqs/new" class="dh-card dh-card--interactive p-3 flex flex-col gap-1">
+          <span class="mono text-[10.5px] font-semibold" style="color: var(--accent)">02 · 编写 PRD</span>
+          <span class="text-[13px] font-medium">全屏智能文档建需求</span>
+          <span class="text-[11.5px]" style="color: var(--ink-3)">支持 PRD 模板与 .md 导入</span>
+        </router-link>
+        <router-link to="/tokens" class="dh-card dh-card--interactive p-3 flex flex-col gap-1">
+          <span class="mono text-[10.5px] font-semibold" style="color: var(--accent)">03 · AI 生成澄清</span>
+          <span class="text-[13px] font-medium">配置方式 A 或方式 B</span>
+          <span class="text-[11.5px]" style="color: var(--ink-3)">IDE MCP 或 Web 实时 SSE 审阅</span>
+        </router-link>
+        <router-link to="/guide" class="dh-card dh-card--interactive p-3 flex flex-col gap-1">
+          <span class="mono text-[10.5px] font-semibold" style="color: var(--accent)">04 · 拍板交付</span>
+          <span class="text-[13px] font-medium">澄清 → 契约 → 切片看板</span>
+          <span class="text-[11.5px]" style="color: var(--ink-3)">8 阶段门禁驱动与代码防漂移</span>
         </router-link>
       </div>
     </div>
@@ -202,7 +245,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { AlertCircle, ArrowRight, GitBranch, Plus } from 'lucide-vue-next';
+import { AlertCircle, ArrowRight, BookOpen, GitBranch, Plus } from 'lucide-vue-next';
 import { devhubApi, STAGES } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
@@ -213,6 +256,11 @@ const app = useAppStore();
 
 const wsFilter = ref('');
 const query = ref('');
+const guideHidden = ref(localStorage.getItem('devhub_home_guide_hidden') === '1');
+function hideGuide() {
+  guideHidden.value = true;
+  localStorage.setItem('devhub_home_guide_hidden', '1');
+}
 const createOpen = ref(false);
 const creating = ref(false);
 const newReq = reactive({ workspace_id: app.activeWorkspaceId || '', key: '', title: '', prd_md: '' });

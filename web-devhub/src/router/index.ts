@@ -26,6 +26,11 @@ const router = createRouter({
       component: () => import('@/views/TokensView.vue'),
     },
     {
+      path: '/guide',
+      name: 'guide',
+      component: () => import('@/views/GuideView.vue'),
+    },
+    {
       path: '/reqs/new',
       name: 'req-new',
       component: () => import('@/views/NewReqView.vue'),

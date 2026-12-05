@@ -39,6 +39,10 @@
           <KeyRound :size="15" />
           <span>PAT &amp; MCP</span>
         </router-link>
+        <router-link to="/guide" class="nav-item" :class="{ 'is-active': route.path === '/guide' }">
+          <HelpCircle :size="15" />
+          <span>使用文档</span>
+        </router-link>
       </nav>
 
       <!-- Active Requirement Stage Navigation -->
@@ -208,6 +212,7 @@ import {
   BookOpen,
   FileText,
   GitBranch,
+  HelpCircle,
   Home,
   KanbanSquare,
   KeyRound,
