@@ -3,11 +3,11 @@ app:
   name: devhub
   env: dev
   debug: true
-  address: :8080
+  address: :18080
 
 server:
   http:
-    addr: :8080
+    addr: :18080
     mode: debug
 
 database:

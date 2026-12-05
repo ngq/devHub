@@ -6,18 +6,15 @@ services:
     image: devhub-backend:latest
     container_name: devhub-backend
     restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    network_mode: host
     env_file:
       - path: ./.env
         required: false
     environment:
-      DATABASE_DSN: ${DATABASE_DSN:-postgres://postgres:postgres@host.docker.internal:5432/devhub?sslmode=disable&TimeZone=Asia/Shanghai}
+      DATABASE_DSN: ${DATABASE_DSN:-postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disable&TimeZone=Asia/Shanghai}
       JWT_SECRET: ${JWT_SECRET:-devhub-change-me-jwt-secret-32chars}
       SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-devhub-change-me-service-secret-32chars}
       TZ: Asia/Shanghai
-    ports:
-      - "${BACKEND_PORT:-18080}:8080"
     volumes:
       - ${DEVHUB_REPOS_DIR:-./.git}:/srv/repos/devhub:ro
 
@@ -28,6 +25,8 @@ services:
     image: devhub-web:latest
     container_name: devhub-web
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - backend
     ports:
