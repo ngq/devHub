@@ -500,7 +500,12 @@
         <p class="m-0 text-[12.5px]" style="color: var(--ink-3)">
           PM 可直接将原始 PRD 粘贴到此处保存为需求基线的 `#raw_prd` 块；随后既可人工对照拆澄清条目，也可让 AI 执行 `devhub audit` 自动审阅。
         </p>
-        <textarea v-model="prdText" class="dh-textarea mono" rows="14" placeholder="粘贴原始 Markdown PRD 内容…" />
+        <MarkdownEditor
+          v-model="prdText"
+          show-template
+          :min-height="320"
+          placeholder="粘贴原始 Markdown PRD 内容或导入 .md 文件…"
+        />
         <div class="flex justify-end gap-2">
           <button type="button" class="dh-btn" @click="prdModalOpen = false">关闭</button>
           <button type="button" class="dh-btn dh-btn--primary" :disabled="savingPrd" @click="savePrdSource">
@@ -530,6 +535,7 @@ import { devhubApi, type Assumption, type EntryState, type Resolution } from '@/
 import { useAppStore } from '@/stores/app';
 import { extractCandidateOptions } from '@/utils/markdown';
 import MarkdownView from '@/components/ui/MarkdownView.vue';
+import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
 
 const route = useRoute();

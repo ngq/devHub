@@ -177,29 +177,44 @@
       </div>
     </div>
 
-    <!-- Create Requirement Dialog -->
-    <UiDialog :open="createOpen" title="新建中大型需求" @update:open="createOpen = $event">
+    <!-- Create Requirement Dialog (with Markdown Editor + Live Preview) -->
+    <UiDialog :open="createOpen" title="新建中大型需求" wide @update:open="createOpen = $event">
       <div class="flex flex-col gap-3">
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">所属工作区</label>
-          <select v-model="newReq.workspace_id" class="dh-select">
-            <option v-for="w in app.workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
-          </select>
-          <span v-if="!app.workspaces.length" class="text-[12px]" style="color: var(--ink-3)">
-            暂无工作区，请先前往
-            <router-link to="/workspace" class="underline">工作区与仓库</router-link>
-            创建。
-          </span>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] font-medium" style="color: var(--ink-2)">所属工作区</label>
+            <select v-model="newReq.workspace_id" class="dh-select">
+              <option v-for="w in app.workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
+            </select>
+            <span v-if="!app.workspaces.length" class="text-[12px]" style="color: var(--ink-3)">
+              暂无工作区，请先前往
+              <router-link to="/workspace" class="underline">工作区与仓库</router-link>
+              创建。
+            </span>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求编号 (key)</label>
+            <input v-model="newReq.key" class="dh-input mono" placeholder="如 REQ-001" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求标题</label>
+            <input v-model="newReq.title" class="dh-input" placeholder="如：多租户订单结算重构" />
+          </div>
         </div>
+
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求编号 (key)</label>
-          <input v-model="newReq.key" class="dh-input mono" placeholder="如 REQ-001" />
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">
+            需求文档正文（Markdown 实时渲染 · 将自动保存为 req_spec #raw_prd）
+          </label>
+          <MarkdownEditor
+            v-model="newReq.prd_md"
+            show-template
+            :min-height="260"
+            placeholder="可直接粘贴 PRD、点击右上角「插入 PRD 模板」或「导入 .md」文件…"
+          />
         </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求标题</label>
-          <input v-model="newReq.title" class="dh-input" placeholder="如：多租户订单结算与对账重构" />
-        </div>
-        <div class="flex justify-end gap-2 mt-2">
+
+        <div class="flex justify-end gap-2 mt-1">
           <button type="button" class="dh-btn" @click="createOpen = false">取消</button>
           <button type="button" class="dh-btn dh-btn--primary" :disabled="creating" @click="handleCreate">
             {{ creating ? '创建中…' : '创建并进入工作台' }}
@@ -217,6 +232,7 @@ import { AlertCircle, ArrowRight, GitBranch, Plus } from 'lucide-vue-next';
 import { devhubApi, STAGES } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
+import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 
 const router = useRouter();
 const app = useAppStore();
@@ -225,7 +241,7 @@ const wsFilter = ref('');
 const query = ref('');
 const createOpen = ref(false);
 const creating = ref(false);
-const newReq = reactive({ workspace_id: app.activeWorkspaceId || '', key: '', title: '' });
+const newReq = reactive({ workspace_id: app.activeWorkspaceId || '', key: '', title: '', prd_md: '' });
 
 watch(
   () => app.workspaces,
@@ -271,9 +287,21 @@ async function handleCreate() {
       key: newReq.key.trim(),
       title: newReq.title.trim(),
     });
+    if (newReq.prd_md.trim()) {
+      const spec = await devhubApi.ensureReqSpec(created.id);
+      await devhubApi.applyBlocks(spec.id, [
+        {
+          anchor: 'raw_prd',
+          content_md: newReq.prd_md,
+          origin: 'human',
+          expect_rev: 0,
+        },
+      ]);
+    }
     createOpen.value = false;
     newReq.key = '';
     newReq.title = '';
+    newReq.prd_md = '';
     await app.refreshReqs();
     app.notify(`已创建需求 ${created.key}`);
     router.push(`/reqs/${created.id}/clarify`);

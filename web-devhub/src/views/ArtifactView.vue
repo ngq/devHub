@@ -238,8 +238,8 @@
           <input v-model="blockForm.anchor" class="dh-input mono" placeholder="如 overview / ac.1 / api.create_order" />
         </div>
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">Markdown 正文</label>
-          <textarea v-model="blockForm.content_md" class="dh-textarea mono" rows="12" />
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">Markdown 正文（实时渲染）</label>
+          <MarkdownEditor v-model="blockForm.content_md" :min-height="300" />
         </div>
         <div class="flex justify-end gap-2">
           <button type="button" class="dh-btn" @click="blockModalOpen = false">取消</button>
@@ -257,6 +257,7 @@ import { Download, FileCode2, Lock, MessageSquarePlus, Pencil, Plus } from 'luci
 import { devhubApi, type ArtifactItem, type BlockItem } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import MarkdownView from '@/components/ui/MarkdownView.vue';
+import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
 
 const route = useRoute();
