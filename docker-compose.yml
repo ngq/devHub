@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: devhub-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: devhub
+      POSTGRES_PASSWORD: devhub_dev_password
+      POSTGRES_DB: devhub
+      TZ: Asia/Shanghai
+    ports:
+      - "5432:5432"
+    volumes:
+      - devhub_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devhub -d devhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  devhub_pgdata:

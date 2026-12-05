@@ -1,0 +1,202 @@
+package router
+
+import (
+	"net/http"
+	"sort"
+	"testing"
+
+	"github.com/ngq/admin-platform/internal/module/artifact"
+	"github.com/ngq/admin-platform/internal/module/audit"
+	"github.com/ngq/admin-platform/internal/module/clarify"
+	"github.com/ngq/admin-platform/internal/module/iam"
+	"github.com/ngq/admin-platform/internal/module/mcpserver"
+	"github.com/ngq/admin-platform/internal/module/setup"
+	"github.com/ngq/admin-platform/internal/module/system"
+	"github.com/ngq/admin-platform/internal/module/workspace"
+	"github.com/ngq/admin-platform/internal/router/routesync"
+	gorp "github.com/ngq/gorp"
+)
+
+type noopRouter struct{}
+
+func (noopRouter) Use(...gorp.Middleware)                                      {}
+func (noopRouter) Group(string, ...gorp.Middleware) gorp.Router                { return noopRouter{} }
+func (noopRouter) Handle(string, string, gorp.Handler, ...gorp.Middleware)     {}
+func (noopRouter) HandleFunc(string, string, gorp.Handler, ...gorp.Middleware) {}
+func (noopRouter) GET(string, gorp.Handler, ...gorp.Middleware)                {}
+func (noopRouter) POST(string, gorp.Handler, ...gorp.Middleware)               {}
+func (noopRouter) PUT(string, gorp.Handler, ...gorp.Middleware)                {}
+func (noopRouter) DELETE(string, gorp.Handler, ...gorp.Middleware)             {}
+func (noopRouter) PATCH(string, gorp.Handler, ...gorp.Middleware)              {}
+func (noopRouter) HEAD(string, gorp.Handler, ...gorp.Middleware)               {}
+func (noopRouter) OPTIONS(string, gorp.Handler, ...gorp.Middleware)            {}
+func (noopRouter) ANY(string, gorp.Handler, ...gorp.Middleware)                {}
+func (noopRouter) Mount(string, http.Handler)                                  {}
+func (noopRouter) Static(string, string)                                       {}
+func (noopRouter) StaticFile(string, string)                                   {}
+func (noopRouter) StaticFS(string, http.FileSystem)                            {}
+func (noopRouter) NoRoute(gorp.Handler)                                        {}
+func (noopRouter) NoMethod(gorp.Handler)                                       {}
+func (noopRouter) Routes() []gorp.RouteInfo                                    { return nil }
+
+func newTestRouteRegistry() *RouteRegistry {
+	return NewRouteRegistry(
+		NewSetupRoutes(setup.NewHandler(setup.NewService(setup.Options{Initialized: true}))),
+		NewIAMRoutes(
+			iam.NewAuthHandler(nil),
+			iam.NewUserHandler(nil, nil),
+			iam.NewDepartmentHandler(nil),
+			iam.NewRoleHandler(nil),
+			iam.NewMenuHandler(nil, nil),
+			iam.NewButtonHandler(nil),
+			iam.NewAPIHandler(nil),
+		),
+		NewSystemRoutes(
+			system.NewParamHandler(nil),
+			system.NewSystemHandler(nil),
+		),
+		NewAuditRoutes(
+			audit.NewOperationLogHandler(nil),
+			audit.NewLoginLogHandler(nil),
+			audit.NewErrorLogHandler(nil),
+		),
+		NewWorkspaceRoutes(workspace.NewHandler()),
+		NewClarifyRoutes(clarify.NewHandler()),
+		NewArtifactRoutes(artifact.NewHandler()),
+		NewMCPServerRoutes(mcpserver.NewHandler()),
+	)
+}
+
+func TestRouteRegistry_NoDuplicateRoutesAndExactSnapshot(t *testing.T) {
+	reg := routesync.NewRegistry()
+	rr := newTestRouteRegistry()
+	rr.Register(reg.Wrap(noopRouter{}), ServerModeAll, Middlewares{})
+
+	got := reg.Routes()
+	seen := make(map[string]int, len(got))
+	for _, r := range got {
+		key := r.Method + " " + r.Path
+		seen[key]++
+		if seen[key] > 1 {
+			t.Fatalf("duplicate route registered: %s", key)
+		}
+	}
+
+	expected := []string{
+		"GET /api/v1/setup/status",
+		"POST /api/v1/setup/test-connection",
+		"POST /api/v1/setup/database",
+		"POST /api/v1/auth/login",
+		"POST /api/v1/auth/refresh",
+		"GET /api/v1/auth/captcha",
+		"POST /api/v1/auth/logout",
+		"GET /api/v1/auth/current",
+		"POST /api/v1/auth/password",
+		"GET /api/v1/auth/codes",
+		"GET /api/v1/menu/all",
+		"GET /api/v1/system/dashboard",
+		"GET /api/v1/system/info",
+		"GET /api/v1/system/health",
+		"GET /api/v1/users",
+		"GET /api/v1/users/:id",
+		"POST /api/v1/users",
+		"POST /api/v1/users/:id",
+		"POST /api/v1/users/delete/:id",
+		"POST /api/v1/users/password",
+		"POST /api/v1/users/roles",
+		"GET /api/v1/departments",
+		"GET /api/v1/departments/:id",
+		"POST /api/v1/departments",
+		"POST /api/v1/departments/:id",
+		"POST /api/v1/departments/delete/:id",
+		"GET /api/v1/roles",
+		"GET /api/v1/roles/permission-config",
+		"POST /api/v1/roles/permission-config",
+		"GET /api/v1/roles/:id",
+		"POST /api/v1/roles",
+		"POST /api/v1/roles/:id",
+		"POST /api/v1/roles/delete/:id",
+		"GET /api/v1/roles/menus",
+		"POST /api/v1/roles/menus",
+		"GET /api/v1/roles/apis",
+		"POST /api/v1/roles/apis",
+		"GET /api/v1/roles/buttons",
+		"POST /api/v1/roles/buttons",
+		"GET /api/v1/menus",
+		"GET /api/v1/menus/tree",
+		"GET /api/v1/menus/:id",
+		"POST /api/v1/menus",
+		"POST /api/v1/menus/:id",
+		"POST /api/v1/menus/delete/:id",
+		"GET /api/v1/menus/buttons",
+		"POST /api/v1/buttons",
+		"POST /api/v1/buttons/:id",
+		"POST /api/v1/buttons/delete/:id",
+		"GET /api/v1/apis",
+		"GET /api/v1/apis/all",
+		"POST /api/v1/apis",
+		"POST /api/v1/apis/:id",
+		"POST /api/v1/apis/delete/:id",
+		"POST /api/v1/apis/batch-delete",
+		"GET /api/v1/params",
+		"GET /api/v1/params/:id",
+		"POST /api/v1/params",
+		"POST /api/v1/params/:id",
+		"POST /api/v1/params/delete/:id",
+		"GET /api/v1/operation-logs",
+		"POST /api/v1/operation-logs/delete/:id",
+		"POST /api/v1/operation-logs/batch-delete",
+		"GET /api/v1/login-logs",
+		"POST /api/v1/login-logs/delete/:id",
+		"POST /api/v1/login-logs/batch-delete",
+		"GET /api/v1/error-logs",
+		"POST /api/v1/error-logs/:id",
+		"POST /api/v1/error-logs/delete/:id",
+		"POST /api/v1/error-logs/batch-delete",
+		"GET /api/v1/devhub/workspace/health",
+		"GET /api/v1/devhub/clarify/health",
+		"GET /api/v1/devhub/artifact/health",
+		"GET /api/v1/devhub/mcp/health",
+	}
+
+	gotKeys := make([]string, 0, len(got))
+	for _, r := range got {
+		gotKeys = append(gotKeys, r.Method+" "+r.Path)
+	}
+	sort.Strings(gotKeys)
+	sort.Strings(expected)
+
+	if len(gotKeys) != len(expected) {
+		t.Fatalf("route count mismatch: got %d, want %d", len(gotKeys), len(expected))
+	}
+	for i := range expected {
+		if gotKeys[i] != expected[i] {
+			t.Fatalf("route mismatch at %d: got %q, want %q", i, gotKeys[i], expected[i])
+		}
+	}
+}
+
+func TestRouteRegistry_ServerModeIsolation(t *testing.T) {
+	rr := newTestRouteRegistry()
+
+	userReg := routesync.NewRegistry()
+	rr.Register(userReg.Wrap(noopRouter{}), ServerModeUser, Middlewares{})
+	for _, r := range userReg.Routes() {
+		if r.Path == "/api/v1/users" || r.Path == "/api/v1/roles" || r.Path == "/api/v1/operation-logs" {
+			t.Fatalf("admin route %s %s should not be mounted in SERVER_MODE=user", r.Method, r.Path)
+		}
+	}
+
+	adminReg := routesync.NewRegistry()
+	rr.Register(adminReg.Wrap(noopRouter{}), ServerModeAdmin, Middlewares{})
+	hasUsers := false
+	for _, r := range adminReg.Routes() {
+		if r.Method == http.MethodGet && r.Path == "/api/v1/users" {
+			hasUsers = true
+			break
+		}
+	}
+	if !hasUsers {
+		t.Fatal("expected admin routes to be mounted in SERVER_MODE=admin")
+	}
+}

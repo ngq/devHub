@@ -1,0 +1,156 @@
+package model
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// DevHub 阶段常量（全系统统一 8 阶段）。
+const (
+	StageClarify = "s1_clarify"
+	StageFreeze  = "s2_freeze"
+	StageDesign  = "s3_design"
+	StagePlan    = "s4_plan"
+	StageImplBE  = "s5_impl_be"
+	StageImplFE  = "s6_impl_fe"
+	StageTest    = "s7_test"
+	StageAccept  = "s8_accept"
+)
+
+// Block Origin 三态（授权语义）。
+const (
+	OriginAI        = "ai"
+	OriginHuman     = "human"
+	OriginConfirmed = "confirmed"
+)
+
+// 漂移四态（视图输出统一枚举）。
+const (
+	DriftUnprobed = "unprobed"
+	DriftClean    = "clean"
+	DriftFile     = "file"
+	DriftSymbol   = "symbol"
+)
+
+// APIToken 个人访问令牌（dh_api_token）。
+type APIToken struct {
+	ID         string     `gorm:"column:id;primaryKey" json:"id"`
+	UserID     uint64     `gorm:"column:user_id;not null" json:"user_id"`
+	Name       string     `gorm:"column:name;not null" json:"name"`
+	TokenHash  string     `gorm:"column:token_hash;not null;uniqueIndex" json:"-"`
+	Scopes     string     `gorm:"column:scopes;type:text[]" json:"scopes"`
+	LastUsedAt *time.Time `gorm:"column:last_used_at" json:"last_used_at,omitempty"`
+	ExpiresAt  *time.Time `gorm:"column:expires_at" json:"expires_at,omitempty"`
+	RevokedAt  *time.Time `gorm:"column:revoked_at" json:"revoked_at,omitempty"`
+	CreatedAt  time.Time  `gorm:"column:created_at" json:"created_at"`
+}
+
+func (APIToken) TableName() string { return "dh_api_token" }
+
+// Workspace 工作区（dh_workspace）。
+type Workspace struct {
+	ID        string    `gorm:"column:id;primaryKey" json:"id"`
+	Name      string    `gorm:"column:name;not null;uniqueIndex" json:"name"`
+	CreatedAt time.Time `gorm:"column:created_at" json:"created_at"`
+}
+
+func (Workspace) TableName() string { return "dh_workspace" }
+
+// Repo 仓库只读探测落点（dh_repo）。
+type Repo struct {
+	ID            string     `gorm:"column:id;primaryKey" json:"id"`
+	WorkspaceID   string     `gorm:"column:workspace_id;not null" json:"workspace_id"`
+	Name          string     `gorm:"column:name;not null" json:"name"`
+	LocalPath     string     `gorm:"column:local_path;not null" json:"local_path"`
+	RemoteURL     string     `gorm:"column:remote_url" json:"remote_url,omitempty"`
+	DefaultBranch string     `gorm:"column:default_branch;not null" json:"default_branch"`
+	HeadCommit    string     `gorm:"column:head_commit" json:"head_commit,omitempty"`
+	HeadBranch    string     `gorm:"column:head_branch" json:"head_branch,omitempty"`
+	ProbeMode     string     `gorm:"column:probe_mode;not null" json:"probe_mode"`
+	LastProbedAt  *time.Time `gorm:"column:last_probed_at" json:"last_probed_at,omitempty"`
+	CreatedAt     time.Time  `gorm:"column:created_at" json:"created_at"`
+}
+
+func (Repo) TableName() string { return "dh_repo" }
+
+// Req 需求主实体（dh_req，需求间零依赖）。
+type Req struct {
+	ID           string    `gorm:"column:id;primaryKey" json:"id"`
+	WorkspaceID  string    `gorm:"column:workspace_id;not null" json:"workspace_id"`
+	Key          string    `gorm:"column:key;not null" json:"key"`
+	Title        string    `gorm:"column:title;not null" json:"title"`
+	Status       string    `gorm:"column:status;not null" json:"status"`
+	CurrentStage string    `gorm:"column:current_stage;not null" json:"current_stage"`
+	Version      string    `gorm:"column:version;not null" json:"version"`
+	VersionMajor int       `gorm:"column:version_major;not null" json:"version_major"`
+	VersionMinor int       `gorm:"column:version_minor;not null" json:"version_minor"`
+	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt    time.Time `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (Req) TableName() string { return "dh_req" }
+
+// Entry 澄清条目（融合 spec-clarify 分组/严重度/内容快照）。
+type Entry struct {
+	ID          string    `gorm:"column:id;primaryKey" json:"id"`
+	ReqID       string    `gorm:"column:req_id;not null" json:"req_id"`
+	Code        string    `gorm:"column:code;not null" json:"code"`
+	GroupKey    string    `gorm:"column:group_key;not null" json:"group_key"`
+	Severity    string    `gorm:"column:severity;not null" json:"severity"`
+	Title       string    `gorm:"column:title;not null" json:"title"`
+	Kind        string    `gorm:"column:kind;not null" json:"kind"`
+	BodyMD      string    `gorm:"column:body_md;not null" json:"body_md"`
+	ContentHash string    `gorm:"column:content_hash;not null" json:"content_hash"`
+	SortOrder   int       `gorm:"column:sort_order;not null" json:"sort_order"`
+	Rev         int       `gorm:"column:rev;not null" json:"rev"`
+	UpdatedAt   time.Time `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (Entry) TableName() string { return "dh_entry" }
+
+// Artifact 通用产物容器（dh_artifact）。
+type Artifact struct {
+	ID          string    `gorm:"column:id;primaryKey" json:"id"`
+	ReqID       string    `gorm:"column:req_id;not null" json:"req_id"`
+	Kind        string    `gorm:"column:kind;not null" json:"kind"`
+	Stage       string    `gorm:"column:stage;not null" json:"stage"`
+	Title       string    `gorm:"column:title;not null" json:"title"`
+	Status      string    `gorm:"column:status;not null" json:"status"`
+	OwnerRole   string    `gorm:"column:owner_role;not null" json:"owner_role"`
+	OwnerActor  string    `gorm:"column:owner_actor" json:"owner_actor,omitempty"`
+	Version     string    `gorm:"column:version;not null" json:"version"`
+	ContentHash string    `gorm:"column:content_hash;not null" json:"content_hash"`
+	CreatedAt   time.Time `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (Artifact) TableName() string { return "dh_artifact" }
+
+// Block 产物内最小可寻址、可编辑、可评审单元（dh_block）。
+type Block struct {
+	ID          string    `gorm:"column:id;primaryKey" json:"id"`
+	ArtifactID  string    `gorm:"column:artifact_id;not null" json:"artifact_id"`
+	EntryID     *string   `gorm:"column:entry_id" json:"entry_id,omitempty"`
+	Anchor      string    `gorm:"column:anchor;not null" json:"anchor"`
+	ContentMD   string    `gorm:"column:content_md;not null" json:"content_md"`
+	ContentHash string    `gorm:"column:content_hash;not null" json:"content_hash"`
+	Origin      string    `gorm:"column:origin;not null" json:"origin"`
+	Rev         int       `gorm:"column:rev;not null" json:"rev"`
+	UpdatedBy   string    `gorm:"column:updated_by" json:"updated_by,omitempty"`
+	UpdatedAt   time.Time `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (Block) TableName() string { return "dh_block" }
+
+// GateRun 门禁执行只追加记录（dh_gate_run）。
+type GateRun struct {
+	ID          string          `gorm:"column:id;primaryKey" json:"id"`
+	ReqID       string          `gorm:"column:req_id;not null" json:"req_id"`
+	Stage       string          `gorm:"column:stage;not null" json:"stage"`
+	Passed      bool            `gorm:"column:passed;not null" json:"passed"`
+	Missing     json.RawMessage `gorm:"column:missing;type:jsonb" json:"missing"`
+	Warnings    json.RawMessage `gorm:"column:warnings;type:jsonb" json:"warnings"`
+	EvaluatedAt time.Time       `gorm:"column:evaluated_at" json:"evaluated_at"`
+}
+
+func (GateRun) TableName() string { return "dh_gate_run" }
