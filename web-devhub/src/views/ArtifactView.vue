@@ -225,28 +225,41 @@
       </div>
     </UiDialog>
 
-    <!-- Block Editor Dialog -->
-    <UiDialog
-      :open="blockModalOpen"
-      :title="`编辑产物块（乐观锁 rev ${blockForm.expect_rev}）`"
-      wide
-      @update:open="blockModalOpen = $event"
-    >
-      <div class="flex flex-col gap-3">
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">块锚点 (anchor)</label>
-          <input v-model="blockForm.anchor" class="dh-input mono" placeholder="如 overview / ac.1 / api.create_order" />
+    <!-- Full-Screen Block Editor Overlay -->
+    <Teleport to="body">
+      <div
+        v-if="blockModalOpen"
+        class="fixed inset-0 z-[80] w-screen h-dvh flex flex-col"
+        style="background: var(--surface-0)"
+      >
+        <div
+          class="shrink-0 px-5 py-2.5 flex items-center justify-between gap-3"
+          style="background: var(--surface-1); border-bottom: 1px solid var(--rule)"
+        >
+          <div class="flex items-center gap-2.5">
+            <span class="font-semibold text-[14px]">编辑产物块</span>
+            <span class="mono text-[12px]" style="color: var(--ink-3)">乐观锁 rev {{ blockForm.expect_rev }}</span>
+            <input
+              v-model="blockForm.anchor"
+              class="dh-input mono h-7 py-0 px-2 text-[12px] w-[220px]"
+              placeholder="块锚点，如 overview / ac.1"
+            />
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" class="dh-btn dh-btn--sm" @click="blockModalOpen = false">取消</button>
+            <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="saveBlock">保存块</button>
+          </div>
         </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">正文内容（所见即所得智能文档 · 支持全屏）</label>
-          <SmartDocEditor v-model="blockForm.content_md" :min-height="320" :centered="false" />
-        </div>
-        <div class="flex justify-end gap-2">
-          <button type="button" class="dh-btn" @click="blockModalOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--primary" @click="saveBlock">保存块</button>
+        <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <SmartDocEditor
+            v-model="blockForm.content_md"
+            :centered="true"
+            :allow-fullscreen="false"
+            :min-height="500"
+          />
         </div>
       </div>
-    </UiDialog>
+    </Teleport>
   </div>
 </template>
 

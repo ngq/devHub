@@ -1,9 +1,14 @@
 <template>
-  <div
-    class="flex flex-col overflow-hidden"
-    :class="isFullscreen ? 'fixed inset-0 z-[70]' : 'flex-1 min-h-0'"
-    style="background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius)"
-  >
+  <Teleport to="body" :disabled="!isFullscreen">
+    <div
+      class="flex flex-col overflow-hidden"
+      :class="isFullscreen ? 'fixed inset-0 w-screen h-dvh z-[100]' : 'flex-1 min-h-0'"
+      :style="
+        isFullscreen
+          ? 'background: var(--surface-0); border: none; border-radius: 0'
+          : 'background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius)'
+      "
+    >
     <!-- Smart Document Formatting Toolbar -->
     <div
       class="shrink-0 flex items-center justify-between flex-wrap gap-1.5 px-3 py-1.5"
@@ -182,7 +187,7 @@
     </div>
 
     <!-- Centered Smart Document Canvas (Notion / Feishu style) -->
-    <div class="flex-1 min-h-0 overflow-y-auto" :style="{ minHeight: `${minHeight}px` }">
+    <div class="flex-1 min-h-0 overflow-y-auto" :style="isFullscreen ? undefined : { minHeight: `${minHeight}px` }">
       <textarea
         v-if="sourceMode"
         :value="modelValue"
@@ -192,14 +197,15 @@
       />
       <div
         v-else
-        class="mx-auto px-8 py-6 cursor-text"
-        :class="centered ? 'max-w-[820px]' : 'w-full'"
+        class="mx-auto px-8 py-6 cursor-text min-h-full"
+        :class="centered || isFullscreen ? 'max-w-[860px]' : 'w-full'"
         @click="editor?.chain().focus().run()"
       >
         <EditorContent :editor="editor" />
       </div>
     </div>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
