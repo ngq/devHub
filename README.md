@@ -1,113 +1,263 @@
-# DevHub · 需求澄清与多角色协同平台
+# DevHub · 中大型需求多角色研发协同平台
 
-基于项目代码库，把原始素材变成可冻结、可评审、可交接的研发产物链。
+> **面向中大型复杂需求，零 AI 依赖完整可用，接入 AI 倍速提效。**  
+> 基于现有代码库，将原始需求素材转化为可澄清、可接地、可冻结、可评审、可切片交付的完整研发产物链。
 
-## 从这里开始
+---
 
-| 你想看 | 打开 |
-|---|---|
-| **完整方案**（问题 → 形态 → 落地 → 代价） | `SOLUTION.md` |
-| 技术细节（数据模型、机制细节、判据清单） | `DESIGN.md` |
-| 已验证的 SQLite schema | `schema.sql` |
-| 借鉴清单（含出处与不借鉴理由） | `docs/borrow-from-spec-clarify.md` |
+## 核心定位与特性
 
-## 文档清单
+- **聚焦中大型需求**：小改动直接开发即可，不进 DevHub；中大型、跨端、多角色、需长期追溯的需求走完整 8 阶段流水线。
+- **人机平等（Human-AI Parity）**：
+  - **纯人工可用**：Web 工作台 + `devhub-cli` 覆盖全链路（澄清录入、手动回填与回执、契约编写、切片认领、commit 绑定、离线 HTML 快照导出）。
+  - **AI 加速协作**：通过远程 **Streamable HTTP `/mcp`（16 个高内聚工具）** 与 [`skills/devhub/`](skills/devhub/SKILL.md) 接入主流 AI 编程工具；AI 写入永远标记为 `origin = ai`，**禁止覆盖人工块、禁止自评、禁止推进阶段**。
+- **代码接地与防漂移**：内置只读 Git 沙箱与 Go AST 符号级哈希，自动检测需求引用代码是否漂移，支持文件级豁免与防漂移锚点重定位。
+- **强约束与防篡改**：基于 PostgreSQL 16+（35 张业务表、18 个固定视图、7 个 append-only 触发器）与两级并发乐观锁（409 左右分栏合并）。
 
-| 文件 | 内容 |
-|---|---|
-| `SOLUTION.md` | **完整方案** —— 独立可读，含投入分期与待决策项 |
-| `DESIGN.md` | 设计规格：Artifact+Block 模型、角色权限、流水线门禁、实施文档、上下文包、陈旧检测、并发模型 |
-| `schema.sql` | SQLite schema（33 表 / 18 视图 / 10 触发器），已验证可执行 |
-| `docs/borrow-from-spec-clarify.md` | 借鉴清单：三个不变量范式 + 明确不借鉴的部分 |
-| `skills/devhub/SKILL.md` | Skill 入口：角色定义、十二条铁律、八阶段编排 |
-| `skills/devhub/references/elicitation.md` | 提问方法论（含出处） |
-| `skills/devhub/references/contracts.md` | 四层契约与自由度边界 |
-| `skills/devhub/references/roles.md` | 角色职责与交接契约 |
+---
 
-## 八个阶段
+## 一、快速部署（Docker + 宿主机原生 PostgreSQL）
 
+### 1. 前置准备
+
+- Docker & Docker Compose
+- 宿主机已运行 PostgreSQL 16+（推荐直接复用宿主机原生数据库，不额外拉起容器数据库）
+- 在 PostgreSQL 中创建数据库（例如 `dev_hub`）：
+
+```bash
+PGPASSWORD=123456 psql -h 192.168.3.38 -U postgres -d postgres -c "CREATE DATABASE dev_hub;"
 ```
+
+### 2. 配置环境变量
+
+在项目根目录创建 `.env`（已被 `.gitignore` 忽略，不会提交到仓库）：
+
+```env
+DATABASE_DSN=postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disable&TimeZone=Asia/Shanghai
+```
+
+> 说明：默认 [`docker-compose.yml`](docker-compose.yml) 中后端容器使用 `network_mode: host` 并监听 `:18080`，可直接以宿主机 IP 访问原生 PostgreSQL；前端 Nginx 监听宿主机 `:13000` 并自动代理 `/api/` 与 `/mcp`。
+
+### 3. 构建并启动
+
+```bash
+# 如当前 shell 未加载 docker 组，可加 sg docker -c "..."
+docker compose up -d --build
+```
+
+启动后后端会自动执行 Goose SQL 迁移（`00001_init_schema.sql` 与 `00002_devhub_schema.sql`）并初始化默认管理员账号。
+
+### 4. 访问与验证
+
+| 服务 | 访问地址 | 说明 |
+|---|---|---|
+| **Web 工作台** | `http://127.0.0.1:13000` | Vue 3 Vben Admin 界面 |
+| **后端健康检查** | `http://127.0.0.1:18080/healthz` | 返回 `status: healthy` |
+| **MCP 端点** | `http://127.0.0.1:13000/mcp` | Streamable HTTP JSON-RPC 2.0（需 PAT） |
+| **默认管理员** | `admin` / `admin123` | 首次登录后建议及时修改密码 |
+
+常用运维命令：
+
+```bash
+docker compose ps                  # 查看容器状态
+docker compose logs -f backend     # 查看后端与迁移日志
+docker compose restart             # 重启服务
+docker compose down                # 停止并移除容器
+```
+
+---
+
+## 二、本地源码开发运行
+
+### 后端（Go 1.26+）
+
+```bash
+cd backend
+export DATABASE_DSN="postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disable&TimeZone=Asia/Shanghai"
+
+# 编译与全量测试
+go build ./...
+go test -count=1 ./...
+
+# 启动后端服务（监听 config/app.yaml 中配置的 :18080）
+go run ./cmd/app
+```
+
+### 前端（Node.js 20+ / pnpm）
+
+```bash
+cd web
+pnpm install --frozen-lockfile
+pnpm --filter @vben/web-antd dev      # 开发模式（HMR）
+pnpm --filter @vben/web-antd build    # 生产构建
+```
+
+### 编译 `devhub-cli`
+
+```bash
+cd backend
+go build -o bin/devhub-cli ./cmd/devhub-cli
+```
+
+---
+
+## 三、三种使用方式
+
+### 方式 1：Web 工作台（纯人工 / 团队协作）
+
+浏览器打开 `http://127.0.0.1:13000`，使用 `admin` / `admin123` 登录后进入 **DevHub** 菜单：
+
+1. **工作区与仓库（`/devhub/workspace`）**
+   - 创建工作区并登记需要代码接地的本地 Git 仓库路径（只读挂载）。
+   - 执行漂移检测（`drift_check`），对确认无影响的旧改动可登记文件级豁免。
+2. **需求管理（`/devhub/reqs`）**
+   - 创建需求（如 `REQ-001`），查看当前所处阶段（`s1_clarify` ~ `s8_accept`）、门禁状态与缺失项（`missing`）。
+   - 满足门禁后由对应角色负责人点击推进阶段。
+3. **澄清工作台（`/devhub/clarify`）**
+   - 按模块与严重度（`blocking / high / medium / low`）查看或手动录入澄清条目、提问与假设。
+   - 提交澄清决议（支持两级基线校验，并发修改冲突时自动触发 409 左右分栏合并）。
+   - 支持手动标记 `applied` 回执。
+4. **产物基线与评审（`/devhub/artifact`）**
+   - 查看与编辑 `req_spec`、`api_contract`、`data_contract`、`ui_contract` 等结构化文档块。
+   - 对块提交审阅意见（`review_submit`）、查看上游陈旧依赖并执行 rebase、支持导出 Markdown 与**离线 HTML 快照**。
+5. **实施计划切片（`/devhub/plan`）**
+   - 将设计契约拆解为无环的垂直切片（`impl_task`），检查非 `reuse` 变更点 100% 覆盖情况。
+   - 冻结后如需变更，可发起 `change_request`（`v1.0 → v1.1`）。
+6. **工作项工位（`/devhub/workitem`）**
+   - 创建/认领前后端切片工位，绑定 Git Commit SHA 与 AC 验收项，自动回填实施回执块。
+7. **个人访问令牌（`/devhub/tokens`）**
+   - 签发与吊销 PAT（`dh_pat_...`），供 `devhub-cli` 或 AI MCP 接入使用（明文仅创建时展示一次）。
+
+---
+
+### 方式 2：AI 协同接入（MCP + Skill）
+
+#### 第 1 步：签发 PAT 令牌
+
+在 Web 工作台 **DevHub → 个人访问令牌** 创建 PAT，按需勾选 `scopes`：
+
+| Scope | 说明 | AI 账号是否可用 |
+|---|---|---|
+| `read` | 读取需求、产物、代码符号与门禁状态（默认始终包含） | 可用 |
+| `comment` | 发表追问、澄清评论与讨论 | 可用 |
+| `write` | 写入澄清条目、产物草稿块（`origin=ai`）、切片计划与工位提交 | 可用 |
+| `review` | 提交正式评审结论 | **AI 硬禁止** |
+| `advance` | 推进流水线阶段 / 冻结基线 | **AI 硬禁止** |
+
+> 最终生效权限为 `令牌 scopes ∩ 账号角色 ∩ actor_kind 限制`。
+
+#### 第 2 步：在 IDE / Agent 中配置远程 `/mcp`
+
+可使用 `devhub-cli` 一键生成各工具配置片段：
+
+```bash
+devhub-cli mcp --print-config \
+  --server http://127.0.0.1:13000 \
+  --token dh_pat_你的令牌 \
+  --format antigravity   # 可选: claude | codex | cursor | antigravity
+```
+
+或在支持 Streamable HTTP MCP 的客户端中手动配置：
+
+```json
+{
+  "mcpServers": {
+    "devhub": {
+      "url": "http://127.0.0.1:13000/mcp",
+      "headers": {
+        "Authorization": "Bearer dh_pat_你的令牌"
+      }
+    }
+  }
+}
+```
+
+#### 第 3 步：配合 `skills/devhub/` 使用子命令
+
+将本仓库 [`skills/devhub/`](skills/devhub/SKILL.md) 加载到你的 AI 工具后，可直接使用以下子命令推进研发：
+
+| 命令示例 | 适用阶段 | 说明 |
+|---|---|---|
+| `devhub help` / `devhub help audit` | 任意 | 查看速查表或单命令手册 |
+| `devhub mcp` | 初始化 | 引导配置当前 AI 工具的远程 `/mcp` 与 PAT |
+| `devhub audit REQ-001 @docs/prd.md` | `s1_clarify` | 审阅大需求 PRD、执行代码接地并生成差距表与澄清条目 |
+| `devhub revise REQ-001 @docs/prd-v2.md` | 修订/升版 | 仅基于文档 Diff 增量复审，严守不改旧编号 |
+| `devhub verify REQ-001` | `s1_clarify` | 对已有澄清条目执行三层质检（引用/符号/业务语言） |
+| `devhub apply REQ-001` | `s1_clarify` | 拉取已澄清且无未回复追问的条目，回填 `req_spec` 并落 `applied` 回执 |
+| `devhub design REQ-001` | `s3_design` | 起草接口/数据/UI 四层契约块并登记同需求上游依赖 |
+| `devhub plan REQ-001` | `s4_plan` | 拆解垂直切片实施计划，校验变更点覆盖与依赖无环 |
+| `devhub impl REQ-001 t_01` | `s5/s6` | 认领单个垂直切片、编码、验证并回填 commit |
+| `devhub test REQ-001` | `s7/s8` | 生成 AC 100% 覆盖的测试用例与验收报告 |
+| `devhub status REQ-001` | 任意 | 查看阶段进度、门禁 `missing` 清单、代码漂移与陈旧产物 |
+
+#### 已注册的 16 个 MCP 工具
+
+- **代码探测与漂移**：`repo_list`、`code_read`、`code_symbol`、`drift_check`
+- **需求与产物读取**：`req_inspect`、`artifact_read`、`ctx_pack_get`
+- **澄清与回填**：`clarify_upsert`、`resolve_add`、`block_apply`
+- **设计、计划与工位**：`dep_manage`、`impl_task_upsert`、`work_item_action`
+- **评审与流水线**：`review_submit`、`gate_check`、`stage_advance`
+
+---
+
+### 方式 3：终端命令行 `devhub-cli`（零 AI 依赖）
+
+适用于习惯终端操作或在 CI/脚本中调用的研发人员：
+
+```bash
+# 1. 登录并保存配置到 ~/.devhub/config.json（也支持环境变量 DEVHUB_SERVER / DEVHUB_PAT）
+devhub-cli login --server http://127.0.0.1:13000 --token dh_pat_你的令牌
+
+# 2. 查看需求状态与门禁缺失项
+devhub-cli status --req REQ-001
+
+# 3. 触发代码漂移探针
+devhub-cli probe --req REQ-001
+
+# 4. 手动回执某条澄清项已落地
+devhub-cli ack --entry ent_01 --resolution res_01 --note "已人工合入规格文档"
+
+# 5. 将本地 Git Commit 绑定到工作项与 AC
+devhub-cli link-commit --item wi_01 --repo repo_01 --sha a1b2c3d --ac ac.1,ac.2 --verified
+
+# 6. 打印 MCP 客户端接入配置
+devhub-cli mcp --print-config --format cursor
+```
+
+---
+
+## 四、八阶段流水线与门禁
+
+```text
 s1_clarify 澄清 → s2_freeze 冻结 → s3_design 设计 → s4_plan 实施计划
-    → s5/s6_impl 实现（前后端并行） → s7_test 测试 → s8_accept 验收
+    → s5_impl_be / s6_impl_fe 前后端并行实现 → s7_test 测试 → s8_accept 验收
 ```
 
-**s4_plan 是 v1.2 新增的** —— 从「技术契约」到「实现」之间必须有产物承载
-"怎么一步步做"。没有它，AI 拿到契约后仍要自己做几十个实现期决策，
-决策残余量会在实现期静默回升。
+- **门禁驱动**：所有阶段流转均通过 `gate_check` 校验机器判据，不满足时返回明确的 `missing` 清单，禁止跳过。
+- **冻结与升版**：`s2_freeze` 冻结后，需求文档不可随意篡改；后续变更需通过 `change_request` 升版（`v1.0 → v1.1`）并触发下游陈旧检测。
 
-## 七个核心机制
+---
 
-1. **门禁强制** —— 状态只能由机器判据驱动，无人能手动改
-2. **上下文包交接** —— 交接物是带哈希的不可变快照，不是链接
-3. **陈旧引用检测** —— 一个机制覆盖上游改 / 基线改 / 代码漂移
-4. **派生状态** —— 结论是否成立由内容哈希算出，原文一改自动降级为"需复核"
-5. **AI 是角色** —— 有身份、有归属，产出必须经人评审才能被下游消费
-6. **实施文档覆盖检查** —— 差距表每条变更点必须被一个任务覆盖，漏一条就拦
-7. **Git 只读探测** —— 符号存在性与代码漂移由 git 判定，不靠人核对（v1.3 新增）
+## 五、项目结构与核心文档
 
-## Git 接入的边界（v1.3 新增）
-
-| 层 | 决定 |
-|---|---|
-| 记录 commit sha | 已有 |
-| **只读探测**（`rev-parse` / `show` / `diff`） | **接** —— 提供事实来源 |
-| 写操作 + 托管平台（commit / push / PR） | **不做** —— 平台不碰代码 |
-
-**只接只读层的理由**：方案里有四处隐式依赖 Git 语义却当字符串处理
-（符号存在性检查、漂移检测、接地文件清单、实现的 commit 记录）。
-不接，这四处全部退化成"人肉核对"—— 而那正是这个方案要消灭的东西。
-
-**漂移分两级判定**：`file`（变更文件 ∩ 接地文件，保守保底）
-与 `symbol`（接地球定的符号原文哈希变了，精确消噪）。
-只报文件级会误报到没人看告警，只报符号级会漏掉隐性影响。
-
-**执行位置**：v1 本地探测、中心只存结果（`repo.probe_mode` 预留 v2 镜像模式）。
-安全边界：命令白名单 + 路径约束 + 超时截断 + 拒绝二进制 + 不碰凭据。
-
-## 入口划分：按操作性质，不按角色
-
-| 操作 | 入口 |
-|---|---|
-| 生产代码、跑测试、提交 Git | IDE / 终端 |
-| 读契约、看 diff、评审、确认、处理陈旧 | **Web 端（全角色统一工作台）** |
-| 批量操作、AI 编排、上下文装配 | MCP / CLI |
-
-**Web 端是全角色的** —— 开发也需要，不是为了写代码（那在 IDE），
-而是为了回答三个他在 IDE 里答不了的问题：
-还有哪条 AC 没做？依赖的契约变了吗？谁对我的代码提了什么？
-
-## 三条硬约束（由结构强制，非提示词）
-
-1. **需求独立** —— 需求之间零依赖边。`artifact_dependency` 两端必须同 `req_id`
-2. **状态唯一入口** —— 阶段只能由 `gate_check` 结果驱动
-3. **信任三态** —— `block.origin ∈ {ai, human, confirmed}`，下游只消费 `confirmed`；
-   `confirmed` 块不可被非授权方改写
-
-## 交给 AI 开发的正确形态
-
-```
-澄清 → 冻结基线 → 契约 → 实施文档（任务分解 + 验证命令）→ 门禁 → AI 按垂直切片执行
+```text
+devHub/
+├── backend/                  # Go 1.26+ 后端服务（Gin + GORM + Goose + MCP Server + devhub-cli）
+│   ├── cmd/app/              # 服务端入口
+│   ├── cmd/devhub-cli/       # 独立命令行工具
+│   ├── config/app.yaml       # 服务配置
+│   ├── internal/module/      # 垂直业务模块（iam/workspace/clarify/artifact/mcpserver 等）
+│   └── migrations/postgres/  # PostgreSQL 16+ Goose 迁移（00001 + 00002）
+├── web/                      # Vue 3 Vben Admin 前端工作台（@vben/web-antd）
+├── deploy/nginx.conf         # 前端与 /api、/mcp 反向代理配置
+├── docker-compose.yml        # Docker 编排（复用宿主机原生 PostgreSQL）
+├── skills/devhub/            # AI 协同工作流 Skill 与 6 份操作手册
+├── BLUEPRINT.md              # v2.1 完整技术实施蓝图
+├── AGENTS.md                 # AI 协作开发与验证规范
+└── docs/                     # 架构借鉴与演进记录
 ```
 
-**实施文档可以一次性生成**（是计划，错了改文档便宜，人能审）。
-**AI 编码必须分段执行** —— 一次性写完整个需求有三个失败机制：
-上下文稀释、失败不可定位、中途偏航无法察觉（AI 遇到困难会自己加特判绕过，
-绕过的代码功能上"能跑"，review 极难发现）。
-
-切片必须是**端到端可跑通的垂直切片**（tracer bullet），
-不是"先数据层、再服务层、最后前端"的横向分层。
-
-## 已验证
-
-- schema.sql 可执行：33 表 / 18 视图 / 10 触发器
-- 派生状态机：`open → clarified → stale → reopened` 四态转换正确
-- append-only：5 张表的 UPDATE / DELETE 全部被阻止，数据零丢失
-- 陈旧引用检测：前端依赖 `api_contract v1.0`，上游改为 `v1.2` → 正确标为陈旧
-- 独立性约束：跨需求依赖边数 = 0
-- 决策残余量：按需求独立计算，互不影响
-- 开发侧三视图：`v_my_workitem` / `v_ac_impl_coverage` / `v_code_anchored_review` 均正确
-- **实施文档覆盖检查**：漏覆盖的变更点被正确检出；`reuse` 类型正确忽略；补齐后归零
-- **任务验证完备性**：缺 `verify_cmd` 的任务被识别为 `missing_verify`
-- **Git 漂移四级判定**：`unprobed` / `none` / `file` / `symbol` 均正确
-- **符号级漂移精度**：文件被改但符号哈希未变 → 判 `unchanged`（不误报）
-- **接地符号存在性**：符号未登记 → `missing`；无证据哈希 → `no_evidence`
+延伸阅读：
+- 完整架构与实施蓝图：[`BLUEPRINT.md`](BLUEPRINT.md)
+- AI Skill 路由与操作手册：[`skills/devhub/SKILL.md`](skills/devhub/SKILL.md)
+- 开发与验证规范：[`AGENTS.md`](AGENTS.md)
