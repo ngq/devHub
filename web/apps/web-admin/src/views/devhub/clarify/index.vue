@@ -9,14 +9,16 @@ import type {
 } from '#/api/devhub';
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import {
   Alert,
   Button,
   Divider,
+  Form,
   Input,
   message,
+  Modal,
   Select,
   Space,
   Tag,
@@ -25,7 +27,17 @@ import {
 import { devhubApi } from '#/api/devhub';
 
 const route = useRoute();
+const router = useRouter();
 const reqId = computed(() => String(route.params.id ?? ''));
+
+const createEntryOpen = ref(false);
+const entryForm = ref({
+  code: '',
+  group_key: 'general',
+  severity: 'high',
+  title: '',
+  body_md: '',
+});
 
 const reqInfo = ref<ReqSummary | null>(null);
 const entries = ref<EntryState[]>([]);
@@ -179,6 +191,36 @@ async function toggleAssumption(asm: Assumption, status: Assumption['status']) {
   assumptions.value = asmRes.items ?? [];
 }
 
+async function createManualEntry() {
+  if (!entryForm.value.code.trim() || !entryForm.value.title.trim()) {
+    message.warning('请填写条目编号与标题');
+    return;
+  }
+  await devhubApi.batchUpsertClarify(reqId.value, {
+    entries: [entryForm.value],
+  });
+  message.success('澄清条目已创建');
+  createEntryOpen.value = false;
+  entryForm.value = { code: '', group_key: 'general', severity: 'high', title: '', body_md: '' };
+  await loadAll();
+}
+
+async function markAppliedManual() {
+  const cur = activeEntry.value;
+  if (!cur || !cur.latest_resolution_id) return;
+  const resp = await devhubApi.resolveEntry(cur.entry_id, {
+    action: 'applied',
+    resolution_id: cur.latest_resolution_id,
+    note: '人工在 Web 端标记已合入 req_spec 基线',
+  });
+  if (resp && resp.ok === false && resp.conflict) {
+    message.warning(resp.conflict.message);
+    return;
+  }
+  message.success('已标记合入基线（applied）');
+  await loadAll();
+}
+
 function handleKeydown(e: KeyboardEvent) {
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
@@ -216,6 +258,13 @@ onBeforeUnmount(() => {
         <Tag>{{ reqInfo?.version }}</Tag>
       </div>
       <Space>
+        <Button size="small" @click="createEntryOpen = true">+ 新建条目</Button>
+        <Button size="small" @click="router.push(`/devhub/reqs/${reqId}/artifacts`)">
+          契约与产物
+        </Button>
+        <Button size="small" @click="router.push(`/devhub/reqs/${reqId}/plan`)">
+          实施计划
+        </Button>
         <Button size="small" @click="runDriftCheck">检查代码漂移</Button>
         <Button size="small" @click="runGateCheck('s2_freeze')">检查冻结门禁</Button>
         <Button size="small" type="primary" @click="handleFreeze">冻结基线</Button>
@@ -354,6 +403,13 @@ onBeforeUnmount(() => {
                 >
                   标记已答复（结论不变）
                 </Button>
+                <Button
+                  v-if="activeEntry.state === 'clarified' && !activeEntry.applied && !activeEntry.awaiting_reply"
+                  :loading="submitting"
+                  @click="markAppliedManual"
+                >
+                  标记已合入基线 (applied)
+                </Button>
               </Space>
             </div>
           </div>
@@ -376,7 +432,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <div v-else class="flex h-full items-center justify-center text-sm text-gray-400">
-          请在左侧选择一条待澄清条目，或由 AI 通过 MCP `clarify_upsert` 导入条目
+          请在左侧选择条目，或点击顶部「+ 新建条目」直接录入（也可由 AI 通过 MCP 导入）
         </div>
       </div>
 
@@ -457,5 +513,30 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <Modal v-model:open="createEntryOpen" title="新建待澄清条目（人工录入）" @ok="createManualEntry">
+      <Form layout="vertical">
+        <Form.Item label="条目编号（如 L1 / R1）" required>
+          <Input v-model:value="entryForm.code" placeholder="L1" />
+        </Form.Item>
+        <Form.Item label="模块分组">
+          <Input v-model:value="entryForm.group_key" placeholder="订单导出" />
+        </Form.Item>
+        <Form.Item label="严重度">
+          <Select v-model:value="entryForm.severity">
+            <Select.Option value="blocking">阻塞</Select.Option>
+            <Select.Option value="high">高</Select.Option>
+            <Select.Option value="medium">中</Select.Option>
+            <Select.Option value="low">低</Select.Option>
+          </Select>
+        </Form.Item>
+        <Form.Item label="标题" required>
+          <Input v-model:value="entryForm.title" placeholder="导出范围是否包含退款单" />
+        </Form.Item>
+        <Form.Item label="正文（建议三段式：现状 / 影响 / 待确认）">
+          <Input.TextArea v-model:value="entryForm.body_md" :rows="5" />
+        </Form.Item>
+      </Form>
+    </Modal>
   </div>
 </template>

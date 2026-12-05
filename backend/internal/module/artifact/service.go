@@ -89,16 +89,16 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 
 	switch stage {
 	case model.StageClarify:
-		// 1. 至少存在 1 条 grounding 且 read_files 非空
+		// 1. 若未绑定接地，仅做软提醒（无 AI 纯业务讨论期不卡死）
 		var grdCount int64
 		_ = db.Raw(`SELECT COUNT(*) FROM dh_grounding WHERE req_id = ? AND jsonb_array_length(read_files) > 0`, reqID).Scan(&grdCount).Error
 		if grdCount == 0 {
-			res.Missing = append(res.Missing, GateIssue{
-				Severity: "hard", Type: "missing_grounding", Target: reqID,
-				Desc: "尚未建立有效接地清单（grounding.read_files 为空）",
+			res.Warnings = append(res.Warnings, GateIssue{
+				Severity: "soft", Type: "no_grounding", Target: reqID,
+				Desc: "尚未绑定代码库接地（纯业务讨论期可放行；接入代码仓库后建议补充接地）",
 			})
 		}
-		// 2. 每条未关闭假设必须有 trigger_cond 与 cost_if_wrong
+		// 2. 每条假设必须有 trigger_cond 与 cost_if_wrong
 		var badAssumptions []string
 		_ = db.Raw(`SELECT id FROM dh_assumption WHERE req_id = ? AND (BTRIM(COALESCE(trigger_cond,'')) = '' OR BTRIM(COALESCE(cost_if_wrong,'')) = '')`, reqID).Scan(&badAssumptions).Error
 		for _, id := range badAssumptions {
@@ -191,7 +191,7 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 			}
 		}
 
-		// 4. Git 漂移检查（unprobed / symbol / 未豁免 file 均拦截）
+		// 4. Git 漂移检查：仅在需求已绑定代码接地时硬拦；纯业务期输出软提醒
 		type driftRow struct {
 			GroundingID string
 			DriftStatus string
@@ -201,9 +201,9 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 		var drifts []driftRow
 		_ = db.Raw(`SELECT grounding_id, drift_status, waived, drift_reason FROM v_code_drift WHERE req_id = ?`, reqID).Scan(&drifts).Error
 		if len(drifts) == 0 {
-			res.Missing = append(res.Missing, GateIssue{
-				Severity: "hard", Type: "missing_grounding", Target: reqID,
-				Desc: "缺少代码库接地记录，无法验证代码未漂移",
+			res.Warnings = append(res.Warnings, GateIssue{
+				Severity: "soft", Type: "no_grounding", Target: reqID,
+				Desc: "尚未绑定代码库接地（纯业务基线冻结放行；技术设计前建议补接地）",
 			})
 		}
 		for _, d := range drifts {
@@ -228,7 +228,7 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 			}
 		}
 
-		// 5. 接地符号存在性检查（v_grounding_symbol_check）
+		// 5. 接地符号存在性检查（仅当已接地时触发）
 		type symRow struct {
 			Symbol      string
 			CheckStatus string
@@ -240,6 +240,72 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 				Severity: "hard", Type: "unverified_symbol", Target: bs.Symbol,
 				Desc: fmt.Sprintf("接地符号 %s 校验失败（%s），必须经 code_symbol 实测登记", bs.Symbol, bs.CheckStatus),
 			})
+		}
+
+	case model.StageDesign:
+		// s3_design：设计契约（api_contract/data_contract/ui_spec）至少存在 1 份且全部 block 已 confirmed，无陈旧依赖
+		designArts, _ := s.store.ListArtifacts(ctx, reqID, "")
+		designCount := 0
+		for _, a := range designArts {
+			if a.Kind != "api_contract" && a.Kind != "data_contract" && a.Kind != "ui_spec" {
+				continue
+			}
+			designCount++
+			blks, _ := s.store.ListBlocks(ctx, a.ID, nil)
+			for _, b := range blks {
+				if b.Origin != model.OriginConfirmed {
+					res.Missing = append(res.Missing, GateIssue{
+						Severity: "hard", Type: "unconfirmed_contract_block", Target: a.Kind + "." + b.Anchor,
+						Desc: fmt.Sprintf("设计契约块 %s.%s 来源为 %s，需评审确认（confirmed）", a.Kind, b.Anchor, b.Origin),
+					})
+				}
+			}
+		}
+		if designCount == 0 {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "missing_design_contract", Target: reqID,
+				Desc: "尚未产出任何技术契约（api_contract / data_contract / ui_spec）",
+			})
+		}
+		if stale, err := s.store.ListStaleArtifacts(ctx, reqID, ""); err == nil {
+			for _, st := range stale {
+				res.Missing = append(res.Missing, GateIssue{
+					Severity: "hard", Type: "stale_upstream", Target: st.FromArtifactID,
+					Desc: fmt.Sprintf("下游产物依赖的上游已从 %s 变更为 %s，请复核或 rebase", st.DependedOnVersion, st.CurrentVersion),
+				})
+			}
+		}
+
+	case model.StagePlan:
+		// s4_plan：差距表非 reuse 变更点 100% 覆盖 + 任务依赖无环 + 至少 1 条任务；verify_cmd/symbol_refs 缺失作软提醒（AI 切片时提示补齐）
+		tasks, uncovered, err := s.ListImplTasksWithCoverage(ctx, reqID)
+		if err == nil {
+			if len(tasks) == 0 {
+				res.Missing = append(res.Missing, GateIssue{
+					Severity: "hard", Type: "missing_impl_tasks", Target: reqID,
+					Desc: "实施计划尚未拆解任何任务（impl_task）",
+				})
+			}
+			for _, cp := range uncovered {
+				res.Missing = append(res.Missing, GateIssue{
+					Severity: "hard", Type: "uncovered_change_point", Target: cp.CPID,
+					Desc: fmt.Sprintf("差距表变更点 %s（%s）未被任何实施任务覆盖", cp.CPID, cp.CPType),
+				})
+			}
+			if hasCycle, nodes := DetectTaskCycle(tasks); hasCycle {
+				res.Missing = append(res.Missing, GateIssue{
+					Severity: "hard", Type: "task_dependency_cycle", Target: strings.Join(nodes, ","),
+					Desc: "实施任务依赖存在循环环路",
+				})
+			}
+			for _, t := range tasks {
+				if strings.TrimSpace(t.VerifyCmd) == "" {
+					res.Warnings = append(res.Warnings, GateIssue{
+						Severity: "soft", Type: "missing_verify_cmd", Target: t.ID,
+						Desc: fmt.Sprintf("任务 %s 缺少可执行 verify_cmd（若交由 AI 执行请补齐）", t.Title),
+					})
+				}
+			}
 		}
 
 	default:
@@ -275,6 +341,12 @@ func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID,
 	case model.StageFreeze:
 		nextStage = model.StageDesign
 		nextStatus = "frozen"
+	case model.StageDesign:
+		nextStage = model.StagePlan
+		nextStatus = "confirmed"
+	case model.StagePlan:
+		nextStage = model.StageImplBE
+		nextStatus = "implementing"
 	}
 
 	err = s.store.DB(ctx).Transaction(func(tx *gorm.DB) error {

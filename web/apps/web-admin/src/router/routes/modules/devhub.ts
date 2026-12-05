@@ -30,6 +30,24 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'DevHubArtifacts',
+        path: 'reqs/:id/artifacts',
+        component: () => import('#/views/devhub/artifact/index.vue'),
+        meta: {
+          hideInMenu: true,
+          title: '产物与契约详情',
+        },
+      },
+      {
+        name: 'DevHubPlan',
+        path: 'reqs/:id/plan',
+        component: () => import('#/views/devhub/plan/index.vue'),
+        meta: {
+          hideInMenu: true,
+          title: '实施计划',
+        },
+      },
+      {
         name: 'DevHubWorkspaces',
         path: 'workspaces',
         component: () => import('#/views/devhub/workspace/index.vue'),

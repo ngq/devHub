@@ -263,6 +263,11 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 				if items, err := e.wsSvc.DriftStatus(ctx, args.ReqID); err == nil {
 					out["drift"] = items
 				}
+			case "impl_tasks", "cp_coverage":
+				if tasks, uncovered, err := e.artSvc.ListImplTasksWithCoverage(ctx, args.ReqID); err == nil {
+					out["impl_tasks"] = tasks
+					out["uncovered_change_points"] = uncovered
+				}
 			}
 		}
 		return out, nil
@@ -345,6 +350,63 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 		}
 		return e.artSvc.EvaluateGate(ctx, args.ReqID, args.Stage)
 
+	case "ctx_pack_get":
+		if !id.EffectiveScopes.Read {
+			return nil, fmt.Errorf("permission denied: read scope required")
+		}
+		var args struct {
+			ReqID   string   `json:"req_id"`
+			Stage   string   `json:"stage"`
+			Include []string `json:"include"`
+			Exclude []string `json:"exclude"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, err
+		}
+		return e.artSvc.MaterializeContextPack(ctx, args.ReqID, args.Stage, actorID, args.Include, args.Exclude)
+
+	case "dep_manage":
+		if !id.EffectiveScopes.Write {
+			return nil, fmt.Errorf("permission denied: write scope required")
+		}
+		var args struct {
+			FromArtifactID string `json:"from_artifact_id"`
+			ToArtifactID   string `json:"to_artifact_id"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, err
+		}
+		return e.artSvc.ManageDependency(ctx, args.FromArtifactID, args.ToArtifactID)
+
+	case "impl_task_upsert":
+		if !id.EffectiveScopes.Write {
+			return nil, fmt.Errorf("permission denied: write scope required")
+		}
+		var args struct {
+			ReqID      string              `json:"req_id"`
+			ArtifactID string              `json:"artifact_id"`
+			Tasks      []artifact.ImplTask `json:"tasks"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, err
+		}
+		return e.artSvc.UpsertImplTasks(ctx, args.ReqID, args.ArtifactID, args.Tasks)
+
+	case "review_submit":
+		if !id.EffectiveScopes.Review {
+			return nil, fmt.Errorf("permission denied: review scope required (AI is forbidden)")
+		}
+		var args struct {
+			ArtifactID string                   `json:"artifact_id"`
+			Verdict    string                   `json:"verdict"`
+			Summary    string                   `json:"summary"`
+			Comments   []artifact.ReviewComment `json:"comments"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, err
+		}
+		return e.artSvc.SubmitReview(ctx, args.ArtifactID, actorID, actorRole, id.ActorKind, args.Verdict, args.Summary, args.Comments)
+
 	case "stage_advance":
 		if !id.EffectiveScopes.Advance {
 			return nil, fmt.Errorf("permission denied: advance scope required (AI is forbidden)")
@@ -383,7 +445,11 @@ func phase1Tools() []toolDefinition {
 		{Name: "clarify_upsert", Description: "批量写入接地、差距表、分组分级条目、问题、假设与决策台账（逐项返回结果）", InputSchema: obj(map[string]any{"req_id": str("需求 ID")}, "req_id")},
 		{Name: "resolve_add", Description: "提交三段式澄清结论、追问评论、已答复或已合入基线回执（resolved|reopened|ack_reply|comment|applied）", InputSchema: obj(map[string]any{"entry_id": str("条目 ID"), "action": str("操作类型"), "conclusion": str("结论或评论正文"), "base_rev": map[string]any{"type": "integer"}, "base_hash": str("条目内容哈希"), "resolution_id": str("applied 回执绑定最新澄清 ID")}, "entry_id")},
 		{Name: "block_apply", Description: "块级写入产物（受 origin 不可变与 expect_rev 乐观锁保护）", InputSchema: obj(map[string]any{"artifact_id": str("产物 ID"), "patches": map[string]any{"type": "array"}}, "artifact_id", "patches")},
-		{Name: "gate_check", Description: "执行阶段门禁并返回 {passed, missing[], warnings[]}", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("阶段名如 s1_clarify/s2_freeze")}, "req_id", "stage")},
+		{Name: "ctx_pack_get", Description: "物化并获取裁剪后的不可变上下文包快照（仅消费 confirmed 块）", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("阶段名"), "include": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "exclude": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}, "req_id", "stage")},
+		{Name: "dep_manage", Description: "登记同需求上游依赖或执行基线修订 rebase（强制同 req_id）", InputSchema: obj(map[string]any{"from_artifact_id": str("下游产物 ID"), "to_artifact_id": str("上游产物 ID")}, "from_artifact_id", "to_artifact_id")},
+		{Name: "impl_task_upsert", Description: "批量写入实施计划垂直切片任务并自动执行 Kahn 环检测", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "artifact_id": str("可选 impl_plan ID"), "tasks": map[string]any{"type": "array"}}, "req_id", "tasks")},
+		{Name: "review_submit", Description: "提交 block 级评审并联动 origin 流转（AI 账号硬禁止）", InputSchema: obj(map[string]any{"artifact_id": str("产物 ID"), "verdict": str("approve|request_changes|reject"), "summary": str("评审摘要"), "comments": map[string]any{"type": "array"}}, "artifact_id", "verdict")},
+		{Name: "gate_check", Description: "执行阶段门禁并返回 {passed, missing[], warnings[]}", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("阶段名如 s1_clarify/s2_freeze/s3_design/s4_plan")}, "req_id", "stage")},
 		{Name: "stage_advance", Description: "门禁驱动推进需求阶段或冻结基线（AI 账号禁止调用）", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("目标阶段"), "changelog": str("冻结变更说明")}, "req_id", "stage")},
 	}
 }

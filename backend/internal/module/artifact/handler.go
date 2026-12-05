@@ -140,3 +140,174 @@ func (h *Handler) StageAdvance(ctx gorp.Context) {
 	}
 	httpx.Success(ctx, res)
 }
+
+func (h *Handler) CreateArtifact(ctx gorp.Context) {
+	var req struct {
+		ReqID     string `json:"req_id" binding:"required"`
+		Kind      string `json:"kind" binding:"required"`
+		Stage     string `json:"stage"`
+		Title     string `json:"title" binding:"required"`
+		OwnerRole string `json:"owner_role"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	actorID := ""
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		actorID = fmt.Sprintf("u:%d", claims.SubjectID)
+	}
+	art, err := h.svc.CreateArtifact(ctx.Context(), req.ReqID, req.Kind, req.Stage, req.Title, req.OwnerRole, actorID)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, art)
+}
+
+func (h *Handler) ManageDependency(ctx gorp.Context) {
+	var req struct {
+		ToArtifactID string `json:"to_artifact_id" binding:"required"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	dep, err := h.svc.ManageDependency(ctx.Context(), ctx.Param("id"), req.ToArtifactID)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, dep)
+}
+
+func (h *Handler) ListDependencies(ctx gorp.Context) {
+	deps, stale, err := h.svc.ListDependencies(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"dependencies": deps, "stale": stale})
+}
+
+func (h *Handler) MaterializeContextPack(ctx gorp.Context) {
+	var req struct {
+		Stage   string   `json:"stage" binding:"required"`
+		Include []string `json:"include"`
+		Exclude []string `json:"exclude"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	actorID := "u:unknown"
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		actorID = fmt.Sprintf("u:%d", claims.SubjectID)
+	}
+	pack, err := h.svc.MaterializeContextPack(ctx.Context(), ctx.Param("id"), req.Stage, actorID, req.Include, req.Exclude)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, pack)
+}
+
+func (h *Handler) SubmitReview(ctx gorp.Context) {
+	var req struct {
+		Verdict  string          `json:"verdict" binding:"required"`
+		Summary  string          `json:"summary"`
+		Comments []ReviewComment `json:"comments"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	reviewerID, reviewerRole := "u:unknown", "product"
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		reviewerID = fmt.Sprintf("u:%d", claims.SubjectID)
+		if len(claims.Roles) > 0 {
+			reviewerRole = claims.Roles[0]
+		}
+	}
+	rev, err := h.svc.SubmitReview(ctx.Context(), ctx.Param("id"), reviewerID, reviewerRole, "human", req.Verdict, req.Summary, req.Comments)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, rev)
+}
+
+func (h *Handler) ListReviews(ctx gorp.Context) {
+	revs, comments, err := h.svc.ListReviews(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"reviews": revs, "comments": comments})
+}
+
+func (h *Handler) UpsertImplTasks(ctx gorp.Context) {
+	var req struct {
+		ArtifactID string     `json:"artifact_id"`
+		Tasks      []ImplTask `json:"tasks" binding:"required"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	saved, err := h.svc.UpsertImplTasks(ctx.Context(), ctx.Param("id"), req.ArtifactID, req.Tasks)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": saved})
+}
+
+func (h *Handler) ListImplTasks(ctx gorp.Context) {
+	tasks, uncovered, err := h.svc.ListImplTasksWithCoverage(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"tasks": tasks, "uncovered_change_points": uncovered})
+}
+
+func (h *Handler) CreateChangeRequest(ctx gorp.Context) {
+	var req struct {
+		OriginReq   string `json:"origin_req"`
+		Reason      string `json:"reason" binding:"required"`
+		BaselineRef string `json:"baseline_ref"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	cr, err := h.svc.CreateChangeRequest(ctx.Context(), ctx.Param("id"), req.OriginReq, req.Reason, req.BaselineRef)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, cr)
+}
+
+func (h *Handler) ListChangeRequests(ctx gorp.Context) {
+	list, err := h.svc.ListChangeRequests(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) AcceptChangeRequest(ctx gorp.Context) {
+	actorID := "u:unknown"
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		actorID = fmt.Sprintf("u:%d", claims.SubjectID)
+	}
+	cr, err := h.svc.AcceptChangeRequest(ctx.Context(), ctx.Param("cr_id"), actorID, "human")
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, cr)
+}

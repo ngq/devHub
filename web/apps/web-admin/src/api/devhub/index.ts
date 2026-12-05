@@ -108,6 +108,61 @@ export interface PATRecord {
   created_at: string;
 }
 
+export interface ArtifactItem {
+  id: string;
+  req_id: string;
+  kind: string;
+  stage: string;
+  title: string;
+  status: string;
+  owner_role: string;
+  version: string;
+  content_hash: string;
+}
+
+export interface BlockItem {
+  id: string;
+  artifact_id: string;
+  anchor: string;
+  content_md: string;
+  content_hash: string;
+  origin: 'ai' | 'human' | 'confirmed';
+  rev: number;
+  updated_by?: string;
+}
+
+export interface ImplTaskItem {
+  id?: string;
+  artifact_id?: string;
+  req_id?: string;
+  seq: number;
+  title: string;
+  slice_type: 'vertical' | 'horizontal';
+  ac_refs: string[];
+  cp_refs: string[];
+  symbol_refs: string[];
+  depends_on: string[];
+  verify_cmd: string;
+  freedom: 'free' | 'constrained';
+  state?: string;
+}
+
+export interface UncoveredCP {
+  req_id: string;
+  cp_id: string;
+  cp_type: string;
+  summary: string;
+  cost_if_wrong: string;
+}
+
+export interface ChangeRequestItem {
+  id: string;
+  req_id: string;
+  reason: string;
+  status: 'open' | 'accepted' | 'dismissed';
+  created_at: string;
+}
+
 export const devhubApi = {
   // Workspaces & Repos
   listWorkspaces: () =>
@@ -178,7 +233,72 @@ export const devhubApi = {
   updateAssumptionStatus: (id: string, status: Assumption['status']) =>
     requestClient.post(`/devhub/assumptions/${id}/status`, { status }),
 
-  // Gate & Baseline
+  // Gate & Baseline & Artifacts (Iteration 1 + 2)
+  batchUpsertClarify: (reqId: string, payload: Record<string, any>) =>
+    requestClient.post(`/devhub/reqs/${reqId}/clarify/batch`, payload),
+  listArtifacts: (reqId: string, kind?: string) =>
+    requestClient.get<{ items: ArtifactItem[] }>('/devhub/artifacts', {
+      params: { req_id: reqId, ...(kind ? { kind } : {}) },
+    }),
+  createArtifact: (payload: {
+    req_id: string;
+    kind: string;
+    title: string;
+    owner_role?: string;
+  }) => requestClient.post<ArtifactItem>('/devhub/artifacts', payload),
+  getArtifact: (artifactId: string) =>
+    requestClient.get<{ artifact: ArtifactItem; blocks: BlockItem[] }>(
+      `/devhub/artifacts/${artifactId}`,
+    ),
+  applyBlocks: (
+    artifactId: string,
+    patches: Array<{
+      anchor: string;
+      content_md: string;
+      origin?: string;
+      expect_rev: number;
+    }>,
+  ) =>
+    requestClient.post<any>(`/devhub/artifacts/${artifactId}/blocks`, {
+      patches,
+    }),
+  listDeps: (artifactId: string) =>
+    requestClient.get<{ dependencies: any[]; stale: any[] }>(
+      `/devhub/artifacts/${artifactId}/deps`,
+    ),
+  manageDep: (artifactId: string, toArtifactId: string) =>
+    requestClient.post(`/devhub/artifacts/${artifactId}/deps`, {
+      to_artifact_id: toArtifactId,
+    }),
+  listReviews: (artifactId: string) =>
+    requestClient.get<{ reviews: any[]; comments: any[] }>(
+      `/devhub/artifacts/${artifactId}/reviews`,
+    ),
+  submitReview: (
+    artifactId: string,
+    payload: {
+      verdict: 'approve' | 'request_changes' | 'reject';
+      summary: string;
+      comments?: Array<{ anchor?: string; content: string }>;
+    },
+  ) => requestClient.post(`/devhub/artifacts/${artifactId}/reviews`, payload),
+  listImplTasks: (reqId: string) =>
+    requestClient.get<{
+      tasks: ImplTaskItem[];
+      uncovered_change_points: UncoveredCP[];
+    }>(`/devhub/reqs/${reqId}/impl-tasks`),
+  upsertImplTasks: (reqId: string, tasks: ImplTaskItem[]) =>
+    requestClient.post(`/devhub/reqs/${reqId}/impl-tasks`, { tasks }),
+  listChangeRequests: (reqId: string) =>
+    requestClient.get<{ items: ChangeRequestItem[] }>(
+      `/devhub/reqs/${reqId}/change-requests`,
+    ),
+  createChangeRequest: (reqId: string, reason: string) =>
+    requestClient.post(`/devhub/reqs/${reqId}/change-requests`, { reason }),
+  acceptChangeRequest: (crId: string) =>
+    requestClient.post(`/devhub/change-requests/${crId}/accept`),
+  materializeContextPack: (reqId: string, stage: string) =>
+    requestClient.post(`/devhub/reqs/${reqId}/context-pack`, { stage }),
   checkGate: (reqId: string, stage = 's2_freeze') =>
     requestClient.get<GateResult>(`/devhub/reqs/${reqId}/gate`, {
       params: { stage },
