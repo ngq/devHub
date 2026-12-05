@@ -97,7 +97,7 @@
             <input
               ref="searchInputRef"
               v-model="keyword"
-              class="dh-input h-7 text-[12px] pr-7"
+              class="dh-input h-8 text-[12.5px] pr-7"
               type="search"
               placeholder="搜索编号、标题或引用…"
             />
@@ -105,14 +105,14 @@
           </div>
 
           <div class="flex items-center gap-1.5">
-            <select v-model="severityFilter" class="dh-select h-7 py-0 px-2 text-[12px]">
+            <select v-model="severityFilter" class="dh-select h-8 py-0 px-2 text-[12px]">
               <option value="">全部严重度</option>
               <option value="blocking">blocking（阻断）</option>
               <option value="high">high（高）</option>
               <option value="medium">medium（中）</option>
               <option value="low">low（低）</option>
             </select>
-            <select v-model="appliedFilter" class="dh-select h-7 py-0 px-2 text-[12px]">
+            <select v-model="appliedFilter" class="dh-select h-8 py-0 px-2 text-[12px]">
               <option value="">全部落地状态</option>
               <option value="unapplied">未落地</option>
               <option value="applied">已落地</option>

@@ -187,7 +187,7 @@
     </div>
 
     <!-- Centered Smart Document Canvas (Notion / Feishu style) -->
-    <div class="flex-1 min-h-0 overflow-y-auto" :style="isFullscreen ? undefined : { minHeight: `${minHeight}px` }">
+    <div ref="scrollContainerRef" class="flex-1 min-h-0 overflow-y-auto" :style="isFullscreen ? undefined : { minHeight: `${minHeight}px` }">
       <textarea
         v-if="sourceMode"
         :value="modelValue"
@@ -265,7 +265,23 @@ const emit = defineEmits<{
 
 const sourceMode = ref(false);
 const isFullscreen = ref(false);
+const scrollContainerRef = ref<HTMLElement | null>(null);
 let lastEmitted = props.modelValue || '';
+
+function scrollToHeading(index: number) {
+  if (sourceMode.value || !scrollContainerRef.value) return;
+  const headings = scrollContainerRef.value.querySelectorAll<HTMLElement>('.tiptap h1, .tiptap h2, .tiptap h3');
+  const target = headings[index];
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.style.transition = 'background-color 300ms ease';
+  target.style.backgroundColor = 'var(--accent-soft)';
+  setTimeout(() => {
+    target.style.backgroundColor = '';
+  }, 900);
+}
+
+defineExpose({ scrollToHeading });
 
 const editor = useEditor({
   content: props.modelValue || '',

@@ -36,24 +36,27 @@
         <div v-if="!outline.length" class="text-[12px]" style="color: var(--ink-4)">
           使用 `#` / `##` / `###` 标题后将自动生成大纲目录。
         </div>
-        <div v-else class="flex flex-col gap-1">
-          <div
+        <div v-else class="flex flex-col gap-0.5">
+          <button
             v-for="(h, i) in outline"
             :key="i"
-            class="text-[12.5px] py-1 truncate"
+            type="button"
+            class="text-left text-[12.5px] py-1.5 px-2 rounded truncate border-none bg-transparent cursor-pointer transition-colors hover:bg-[var(--surface-2)]"
             :style="{
-              paddingLeft: `${(h.level - 1) * 12}px`,
+              paddingLeft: `${8 + (h.level - 1) * 12}px`,
               color: h.level === 1 ? 'var(--ink)' : 'var(--ink-2)',
               fontWeight: h.level <= 2 ? 500 : 400,
             }"
+            @click="jumpToHeading(i)"
           >
             {{ h.text }}
-          </div>
+          </button>
         </div>
       </aside>
 
       <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
         <SmartDocEditor
+          ref="docEditorRef"
           v-model="prdText"
           show-template
           borderless
@@ -80,9 +83,14 @@ const reqId = computed(() => String(route.params.reqId || ''));
 const artifactId = ref('');
 const blockRev = ref(0);
 const prdText = ref('');
+const docEditorRef = ref<InstanceType<typeof SmartDocEditor> | null>(null);
 const loaded = ref(false);
 const dirty = ref(false);
 const saving = ref(false);
+
+function jumpToHeading(index: number) {
+  docEditorRef.value?.scrollToHeading(index);
+}
 
 const outline = computed(() => {
   const list: Array<{ level: number; text: string }> = [];

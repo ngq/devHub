@@ -144,6 +144,7 @@ html, body {
 }
 
 /* ---------- Refined Interactive Primitives ---------- */
+@layer components {
 .dh-btn {
   display: inline-flex;
   align-items: center;
@@ -201,14 +202,20 @@ html, body {
 
 .dh-input, .dh-textarea, .dh-select {
   width: 100%;
-  padding: 7px 11px;
+  padding: 6px 10px;
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   background: var(--surface-0);
   color: var(--ink);
   font-size: 13px;
+  line-height: 1.4;
   outline: none;
   transition: border-color var(--motion), box-shadow var(--motion);
+}
+.dh-select {
+  height: 32px;
+  padding: 0 8px;
+  line-height: normal;
 }
 .dh-input:focus, .dh-textarea:focus, .dh-select:focus {
   border-color: var(--accent);
@@ -218,6 +225,7 @@ html, body {
   resize: vertical;
   min-height: 82px;
   line-height: 1.6;
+}
 }
 
 .dh-card {
