@@ -1,53 +1,34 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: devhub-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-devhub}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devhub_dev_password}
-      POSTGRES_DB: ${POSTGRES_DB:-devhub}
-      TZ: Asia/Shanghai
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - devhub_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-devhub} -d ${POSTGRES_DB:-devhub}"]
-      interval: 5s
-      timeout: 3s
-      retries: 15
-
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    image: devhub-backend:latest
     container_name: devhub-backend
     restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - path: ./.env
+        required: false
     environment:
-      DATABASE_DSN: postgres://${POSTGRES_USER:-devhub}:${POSTGRES_PASSWORD:-devhub_dev_password}@postgres:5432/${POSTGRES_DB:-devhub}?sslmode=disable&TimeZone=Asia/Shanghai
+      DATABASE_DSN: ${DATABASE_DSN:-postgres://postgres:postgres@host.docker.internal:5432/devhub?sslmode=disable&TimeZone=Asia/Shanghai}
       JWT_SECRET: ${JWT_SECRET:-devhub-change-me-jwt-secret-32chars}
       SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-devhub-change-me-service-secret-32chars}
       TZ: Asia/Shanghai
     ports:
-      - "${BACKEND_PORT:-8080}:8080"
+      - "${BACKEND_PORT:-18080}:8080"
     volumes:
-      # 如需服务侧直连只读仓库做 Git 漂移探测，可将宿主机只读仓库目录挂入 /srv/repos
       - ${DEVHUB_REPOS_DIR:-./.git}:/srv/repos/devhub:ro
 
   web:
     build:
       context: .
       dockerfile: web/Dockerfile
+    image: devhub-web:latest
     container_name: devhub-web
     restart: unless-stopped
     depends_on:
       - backend
     ports:
-      - "${WEB_PORT:-3000}:80"
-
-volumes:
-  devhub_pgdata:
+      - "${WEB_PORT:-13000}:80"
