@@ -24,6 +24,7 @@ func (r *ClarifyRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.GET("/devhub/reqs/:id", r.h.GetReq)
 	adminAuth.POST("/devhub/reqs/:id/target", r.h.UpdateReqTarget)
 	adminAuth.POST("/devhub/reqs/:id/ai-audit", r.h.RunAIAudit)
+	adminAuth.POST("/devhub/reqs/:id/ai-audit/stream", r.h.RunAIAuditStream)
 	adminAuth.GET("/devhub/reqs/:id/entries", r.h.ListEntries)
 	adminAuth.GET("/devhub/reqs/:id/assumptions", r.h.ListAssumptions)
 	adminAuth.GET("/devhub/reqs/:id/change-points", r.h.ListChangePoints)

@@ -173,6 +173,7 @@ func TestRouteRegistry_NoDuplicateRoutesAndExactSnapshot(t *testing.T) {
 		"GET /api/v1/devhub/reqs/:id",
 		"POST /api/v1/devhub/reqs/:id/target",
 		"POST /api/v1/devhub/reqs/:id/ai-audit",
+		"POST /api/v1/devhub/reqs/:id/ai-audit/stream",
 		"GET /api/v1/devhub/reqs/:id/entries",
 		"GET /api/v1/devhub/reqs/:id/assumptions",
 		"GET /api/v1/devhub/reqs/:id/change-points",

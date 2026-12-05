@@ -100,39 +100,88 @@
       </div>
     </div>
 
-    <!-- Method B AI Audit Result Dialog -->
-    <UiDialog :open="auditDialogOpen" title="AI 需求与源码审阅完成" @update:open="auditDialogOpen = $event">
-      <div v-if="auditResult" class="flex flex-col gap-3">
-        <div class="dh-alert dh-alert--ok">
-          <strong>{{ auditResult.summary || '已完成需求与源码分析，澄清条目已落库' }}</strong>
-          <div class="text-[12px] mt-1" style="color: var(--ink-2)">
-            模型：<span class="mono">{{ auditResult.model }}</span>
-            <span v-if="auditResult.repo_name"> · 代码基准：<span class="mono">{{ auditResult.repo_name }} @ {{ auditResult.branch }}</span></span>
+    <!-- Method B Live SSE AI Audit Progress & Result Dialog -->
+    <UiDialog :open="auditDialogOpen" title="AI 需求与源码实时审阅（SSE）" wide @update:open="auditDialogOpen = $event">
+      <div class="flex flex-col gap-3.5">
+        <!-- Live Step Timeline -->
+        <div
+          class="p-3.5 flex flex-col gap-2 max-h-[260px] overflow-y-auto"
+          style="background: var(--surface-1); border: 1px solid var(--rule); border-radius: var(--radius)"
+        >
+          <div
+            v-for="(ev, idx) in auditEvents"
+            :key="idx"
+            class="flex items-start gap-2 text-[12.5px]"
+          >
+            <span
+              class="w-2 h-2 rounded-full mt-1.5 shrink-0"
+              :style="{
+                background:
+                  ev.stage === 'error'
+                    ? 'var(--dot-danger)'
+                    : ev.stage === 'done'
+                      ? 'var(--dot-ok)'
+                      : ev.stage === 'tool_call'
+                        ? 'var(--dot-info)'
+                        : 'var(--accent)',
+              }"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="font-medium">{{ ev.message }}</div>
+              <div v-if="ev.detail" class="mono text-[11px] truncate" style="color: var(--ink-3)">
+                {{ ev.detail }}
+              </div>
+            </div>
+            <span class="mono text-[10.5px] shrink-0" style="color: var(--ink-4)">{{ ev.stage }}</span>
+          </div>
+
+          <div v-if="auditing" class="flex items-center gap-2 text-[12px] pt-1" style="color: var(--accent)">
+            <span class="w-2 h-2 rounded-full animate-pulse" style="background: var(--accent)" />
+            <span>正在实时接收服务端进度…</span>
           </div>
         </div>
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="dh-card p-3">
-            <div class="mono text-[20px] font-semibold">{{ auditResult.created_entries }}</div>
-            <div class="text-[11.5px]" style="color: var(--ink-3)">澄清条目</div>
-          </div>
-          <div class="dh-card p-3">
-            <div class="mono text-[20px] font-semibold">{{ auditResult.created_assumptions }}</div>
-            <div class="text-[11.5px]" style="color: var(--ink-3)">AI 假设</div>
-          </div>
-          <div class="dh-card p-3">
-            <div class="mono text-[20px] font-semibold">{{ auditResult.created_change_points }}</div>
-            <div class="text-[11.5px]" style="color: var(--ink-3)">代码变更点</div>
-          </div>
+
+        <!-- Error State with Quick Shortcut -->
+        <div v-if="auditError" class="dh-alert dh-alert--danger flex items-center justify-between flex-wrap gap-2">
+          <span>{{ auditError }}</span>
+          <router-link to="/tokens" class="dh-btn dh-btn--sm" @click="auditDialogOpen = false">
+            前往配置大模型 Key →
+          </router-link>
         </div>
-        <div v-if="auditResult.tool_calls?.length" class="flex flex-col gap-1">
-          <span class="text-[11.5px] font-semibold" style="color: var(--ink-3)">
-            只读源码探针调用记录 ({{ auditResult.tool_calls.length }})
-          </span>
-          <pre class="mono text-[11px] p-2.5 m-0 rounded max-h-[140px] overflow-y-auto" style="background: var(--surface-1); border: 1px solid var(--rule)">{{ auditResult.tool_calls.join('\n') }}</pre>
-        </div>
+
+        <!-- Final Summary Cards -->
+        <template v-if="auditResult">
+          <div class="dh-alert dh-alert--ok">
+            <strong>{{ auditResult.summary || '已完成需求与源码分析，澄清条目已落库' }}</strong>
+            <div class="text-[12px] mt-1" style="color: var(--ink-2)">
+              模型：<span class="mono">{{ auditResult.model }}</span>
+              <span v-if="auditResult.repo_name"> · 代码基准：<span class="mono">{{ auditResult.repo_name }} @ {{ auditResult.branch }}</span></span>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2.5 text-center">
+            <div class="dh-card p-3">
+              <div class="mono text-[20px] font-semibold">{{ auditResult.created_entries }}</div>
+              <div class="text-[11.5px]" style="color: var(--ink-3)">澄清条目</div>
+            </div>
+            <div class="dh-card p-3">
+              <div class="mono text-[20px] font-semibold">{{ auditResult.created_assumptions }}</div>
+              <div class="text-[11.5px]" style="color: var(--ink-3)">AI 假设</div>
+            </div>
+            <div class="dh-card p-3">
+              <div class="mono text-[20px] font-semibold">{{ auditResult.created_change_points }}</div>
+              <div class="text-[11.5px]" style="color: var(--ink-3)">代码变更点</div>
+            </div>
+          </div>
+        </template>
+
         <div class="flex justify-end gap-2 mt-1">
-          <button type="button" class="dh-btn" @click="auditDialogOpen = false">留在文档</button>
-          <router-link :to="`/reqs/${reqId}/clarify`" class="dh-btn dh-btn--primary" @click="auditDialogOpen = false">
+          <button type="button" class="dh-btn" :disabled="auditing" @click="auditDialogOpen = false">关闭</button>
+          <router-link
+            v-if="auditResult"
+            :to="`/reqs/${reqId}/clarify`"
+            class="dh-btn dh-btn--primary"
+            @click="auditDialogOpen = false"
+          >
             <span>前往澄清工作台拍板</span>
             <ArrowRight :size="14" />
           </router-link>
@@ -147,6 +196,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ArrowRight, GitBranch, Save, Sparkles } from 'lucide-vue-next';
 import { devhubApi, type AIAuditResult, type GitRef, type Repo } from '@/api/devhub';
+import { getToken } from '@/api/client';
 import { useAppStore } from '@/stores/app';
 import SmartDocEditor from '@/components/ui/SmartDocEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
@@ -168,9 +218,20 @@ const repoRefs = ref<GitRef[]>([]);
 const targetRepoId = ref('');
 const targetBranch = ref('');
 
+interface AuditProgressEvent {
+  stage: string;
+  message: string;
+  turn?: number;
+  tool?: string;
+  detail?: string;
+  result?: AIAuditResult;
+}
+
 const auditing = ref(false);
 const auditDialogOpen = ref(false);
 const auditResult = ref<AIAuditResult | null>(null);
+const auditError = ref('');
+const auditEvents = ref<AuditProgressEvent[]>([]);
 
 const outline = computed(() => {
   const list: Array<{ level: number; text: string }> = [];
@@ -270,16 +331,60 @@ async function runMethodBAudit() {
   if (!reqId.value) return;
   if (dirty.value) await saveDoc();
   auditing.value = true;
+  auditResult.value = null;
+  auditError.value = '';
+  auditEvents.value = [{ stage: 'init', message: '正在连接服务端实时审阅流…' }];
+  auditDialogOpen.value = true;
+
   try {
-    const res = await devhubApi.runAIAudit(reqId.value, {
-      repo_id: targetRepoId.value || undefined,
-      branch: targetBranch.value || undefined,
+    const resp = await fetch(`/api/v1/devhub/reqs/${reqId.value}/ai-audit/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getToken()}`,
+      },
+      body: JSON.stringify({
+        repo_id: targetRepoId.value || undefined,
+        branch: targetBranch.value || undefined,
+      }),
     });
-    auditResult.value = res;
-    auditDialogOpen.value = true;
-    await app.refreshReqs();
+
+    if (!resp.ok || !resp.body) {
+      throw new Error(`流式连接失败 (HTTP ${resp.status})`);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+      for (const chunk of chunks) {
+        for (const line of chunk.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const raw = line.slice(5).trim();
+          if (!raw) continue;
+          try {
+            const ev: AuditProgressEvent = JSON.parse(raw);
+            auditEvents.value.push(ev);
+            if (ev.stage === 'done' && ev.result) {
+              auditResult.value = ev.result;
+              await app.refreshReqs();
+            } else if (ev.stage === 'error') {
+              auditError.value = ev.message;
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        }
+      }
+    }
   } catch (e: any) {
-    app.notify(e?.message || 'AI 审阅失败，请检查「PAT & MCP」中的模型配置', 'danger');
+    auditError.value = e?.message || 'AI 审阅流中断，请检查网络或模型配置';
   } finally {
     auditing.value = false;
   }

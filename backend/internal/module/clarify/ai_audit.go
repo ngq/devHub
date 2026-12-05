@@ -132,8 +132,30 @@ type aiAuditPayload struct {
 	} `json:"change_points"`
 }
 
-// RunAIAudit 执行方式 B：基于 PRD 与服务端只读 Git 分支源码，通过 OpenAI 兼容 Tool Calling 生成澄清项。
+// AuditProgressEvent 描述方式 B SSE 实时进度事件帧。
+type AuditProgressEvent struct {
+	Stage   string         `json:"stage"` // init|llm_turn|tool_call|tool_done|saving|done|error
+	Message string         `json:"message"`
+	Turn    int            `json:"turn,omitempty"`
+	Tool    string         `json:"tool,omitempty"`
+	Detail  string         `json:"detail,omitempty"`
+	Result  *AIAuditResult `json:"result,omitempty"`
+}
+
+// RunAIAudit 同步执行方式 B（内部复用流式实现）。
 func (s *Service) RunAIAudit(ctx context.Context, in AIAuditInput) (*AIAuditResult, error) {
+	return s.RunAIAuditStream(ctx, in, nil)
+}
+
+// RunAIAuditStream 执行方式 B：基于 PRD 与服务端只读 Git 分支源码，通过 OpenAI 兼容 Tool Calling 生成澄清项并实时回调进度。
+func (s *Service) RunAIAuditStream(ctx context.Context, in AIAuditInput, onEvent func(AuditProgressEvent)) (*AIAuditResult, error) {
+	emit := func(ev AuditProgressEvent) {
+		if onEvent != nil {
+			onEvent(ev)
+		}
+	}
+
+	emit(AuditProgressEvent{Stage: "init", Message: "正在加载需求 PRD 与大模型配置…"})
 	reqObj, err := s.store.GetReq(ctx, in.ReqID)
 	if err != nil {
 		return nil, err
@@ -171,8 +193,16 @@ func (s *Service) RunAIAudit(ctx context.Context, in AIAuditInput) (*AIAuditResu
 		if branch == "" {
 			branch = "HEAD"
 		}
-		// 顺便记住本次需求绑定的仓库与分支
 		_, _ = s.store.UpdateReqTarget(ctx, in.ReqID, repo.ID, branch)
+		emit(AuditProgressEvent{
+			Stage:   "init",
+			Message: fmt.Sprintf("已锁定只读代码基准：%s @ %s（模型：%s）", repo.Name, branch, cfg.Model),
+		})
+	} else {
+		emit(AuditProgressEvent{
+			Stage:   "init",
+			Message: fmt.Sprintf("未绑定代码库，将基于 PRD 原文执行四维审阅（模型：%s）", cfg.Model),
+		})
 	}
 
 	maxTurns := in.MaxTurns
@@ -224,6 +254,11 @@ func (s *Service) RunAIAudit(ctx context.Context, in AIAuditInput) (*AIAuditResu
 	var finalText string
 
 	for turn := 0; turn < maxTurns; turn++ {
+		emit(AuditProgressEvent{
+			Stage:   "llm_turn",
+			Turn:    turn + 1,
+			Message: fmt.Sprintf("第 %d 轮推理：大模型正在分析需求与上下文…", turn+1),
+		})
 		respMsg, err := callOpenAICompat(ctx, cfg, messages, tools)
 		if err != nil {
 			return nil, pkgerr.BadRequest(fmt.Sprintf("调用大模型失败: %v", err))
@@ -238,8 +273,21 @@ func (s *Service) RunAIAudit(ctx context.Context, in AIAuditInput) (*AIAuditResu
 		}
 
 		for _, tc := range respMsg.ToolCalls {
+			emit(AuditProgressEvent{
+				Stage:   "tool_call",
+				Turn:    turn + 1,
+				Tool:    tc.Function.Name,
+				Detail:  truncateStr(tc.Function.Arguments, 120),
+				Message: formatToolProgress(tc.Function.Name, tc.Function.Arguments),
+			})
 			toolOut := execReadOnlyGitTool(ctx, repo.LocalPath, branch, tc.Function.Name, tc.Function.Arguments)
 			toolLogs = append(toolLogs, fmt.Sprintf("%s(%s)", tc.Function.Name, truncateStr(tc.Function.Arguments, 80)))
+			emit(AuditProgressEvent{
+				Stage:   "tool_done",
+				Turn:    turn + 1,
+				Tool:    tc.Function.Name,
+				Message: fmt.Sprintf("探针 %s 返回 %d 字符", tc.Function.Name, len(toolOut)),
+			})
 			messages = append(messages, chatMessage{
 				Role:       "tool",
 				ToolCallID: tc.ID,
@@ -257,6 +305,8 @@ func (s *Service) RunAIAudit(ctx context.Context, in AIAuditInput) (*AIAuditResu
 			})
 		}
 	}
+
+	emit(AuditProgressEvent{Stage: "saving", Message: "正在解析审阅结果并写入澄清工作台…"})
 
 	parsed, err := parseAIAuditJSON(finalText)
 	if err != nil {
@@ -499,4 +549,25 @@ func truncateStr(s string, max int) string {
 		return s
 	}
 	return s[:max] + "...(truncated)"
+}
+
+func formatToolProgress(name, rawArgs string) string {
+	var args map[string]any
+	_ = json.Unmarshal([]byte(rawArgs), &args)
+	switch name {
+	case "list_files":
+		prefix, _ := args["prefix"].(string)
+		if prefix != "" {
+			return fmt.Sprintf("正在浏览源码目录：%s", prefix)
+		}
+		return "正在扫描仓库文件目录树…"
+	case "read_file":
+		path, _ := args["path"].(string)
+		return fmt.Sprintf("正在读取源码文件：%s", path)
+	case "search_code":
+		query, _ := args["query"].(string)
+		return fmt.Sprintf("正在源码中检索关键词：%s", query)
+	default:
+		return fmt.Sprintf("正在调用探针：%s", name)
+	}
 }

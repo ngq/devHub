@@ -1,6 +1,7 @@
 package clarify
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -100,6 +101,43 @@ func (h *Handler) RunAIAudit(ctx gorp.Context) {
 		return
 	}
 	httpx.Success(ctx, res)
+}
+
+func (h *Handler) RunAIAuditStream(ctx gorp.Context) {
+	var req struct {
+		RepoID   string `json:"repo_id"`
+		Branch   string `json:"branch"`
+		MaxTurns int    `json:"max_turns"`
+	}
+	_ = ctx.Bind(&req)
+	input := AIAuditInput{
+		ReqID:    ctx.Param("id"),
+		RepoID:   req.RepoID,
+		Branch:   req.Branch,
+		MaxTurns: req.MaxTurns,
+	}
+
+	ctx.SetHeader("Cache-Control", "no-cache")
+	ctx.SetHeader("Connection", "keep-alive")
+	ctx.SetHeader("X-Accel-Buffering", "no")
+
+	_ = ctx.Stream("text/event-stream; charset=utf-8", func(w gorp.StreamWriter) error {
+		send := func(ev AuditProgressEvent) {
+			b, err := json.Marshal(ev)
+			if err != nil {
+				return
+			}
+			_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
+			_ = w.Flush()
+		}
+		res, err := h.svc.RunAIAuditStream(ctx.Context(), input, send)
+		if err != nil {
+			send(AuditProgressEvent{Stage: "error", Message: err.Error()})
+			return nil
+		}
+		send(AuditProgressEvent{Stage: "done", Message: "AI 审阅完成并已写入澄清工作台", Result: res})
+		return nil
+	})
 }
 
 func (h *Handler) ListEntries(ctx gorp.Context) {
