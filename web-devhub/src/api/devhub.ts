@@ -1,0 +1,291 @@
+import { http } from './client';
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  nickname?: string;
+  realName?: string;
+  roles?: string[];
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface Repo {
+  id: string;
+  workspace_id: string;
+  name: string;
+  local_path: string;
+  remote_url?: string;
+  default_branch: string;
+  head_commit?: string;
+  probe_mode: string;
+  last_probed_at?: string;
+}
+
+export interface ReqSummary {
+  id: string;
+  workspace_id: string;
+  key: string;
+  title: string;
+  status: string;
+  current_stage: string;
+  version: string;
+  residual_count: number;
+  updated_at: string;
+}
+
+export interface EntryState {
+  entry_id: string;
+  req_id: string;
+  code: string;
+  group_key: string;
+  severity: 'blocking' | 'high' | 'medium' | 'low';
+  title: string;
+  kind: string;
+  body_md?: string;
+  source_ref?: string;
+  rev: number;
+  content_hash: string;
+  latest_action?: string;
+  state: 'open' | 'clarified' | 'stale' | 'reopened';
+  awaiting_reply: boolean;
+  applied: boolean;
+  latest_res_id?: string;
+}
+
+export interface Resolution {
+  id: string;
+  entry_id: string;
+  action: 'resolved' | 'reopened' | 'ack_reply' | 'comment' | 'applied';
+  conclusion?: string;
+  evidence?: string;
+  base_rev: number;
+  base_hash: string;
+  created_by: number;
+  created_at: string;
+}
+
+export interface Assumption {
+  id: string;
+  req_id: string;
+  code: string;
+  statement: string;
+  impact: string;
+  status: 'unverified' | 'confirmed' | 'rejected' | 'superseded';
+}
+
+export interface ArtifactItem {
+  id: string;
+  req_id: string;
+  kind: string;
+  title: string;
+  owner_role: string;
+  status: string;
+  version: string;
+  rev: number;
+  content_hash: string;
+  updated_at: string;
+}
+
+export interface BlockItem {
+  id: string;
+  artifact_id: string;
+  anchor: string;
+  content_md: string;
+  origin: 'human' | 'ai' | 'confirmed';
+  rev: number;
+  content_hash: string;
+  updated_at: string;
+}
+
+export interface ImplTaskItem {
+  id?: string;
+  req_id?: string;
+  code: string;
+  title: string;
+  role: string;
+  change_point_ids?: string[];
+  depends_on?: string[];
+  files_plan?: string[];
+  verify_cmd?: string;
+  executor_type?: string;
+  status?: string;
+}
+
+export interface UncoveredCP {
+  req_id: string;
+  cp_id: string;
+  cp_type: string;
+  summary: string;
+  cost_if_wrong: string;
+}
+
+export interface ChangeRequestItem {
+  id: string;
+  req_id: string;
+  reason: string;
+  status: 'open' | 'accepted' | 'dismissed';
+  created_at: string;
+}
+
+export interface DriftStatus {
+  req_id: string;
+  repo_id: string;
+  repo_name: string;
+  baseline_commit: string;
+  current_head: string;
+  drift_status: string;
+  severity: string;
+  code_drift_id?: string;
+}
+
+export interface GateResult {
+  req_id: string;
+  stage: string;
+  verdict: 'pass' | 'fail';
+  missing: Array<{ code: string; detail: string; count?: number }>;
+  warnings?: Array<{ code: string; detail: string; count?: number }>;
+  gate_run_id?: string;
+}
+
+export interface PATRecord {
+  id: string;
+  user_id: number;
+  name: string;
+  scopes: string[];
+  expires_at?: string;
+  revoked_at?: string;
+  last_used_at?: string;
+  created_at: string;
+}
+
+export const STAGES = [
+  { key: 's1_clarify', label: 'S1 澄清' },
+  { key: 's2_freeze', label: 'S2 冻结' },
+  { key: 's3_design', label: 'S3 设计' },
+  { key: 's4_plan', label: 'S4 计划' },
+  { key: 's5_impl_be', label: 'S5 后端实现' },
+  { key: 's6_impl_fe', label: 'S6 前端实现' },
+  { key: 's7_test', label: 'S7 测试' },
+  { key: 's8_accept', label: 'S8 验收' },
+] as const;
+
+export const authApi = {
+  login: (username: string, password: string) =>
+    http.post<{ access_token: string; refresh_token: string }>(
+      '/auth/login',
+      { username, password },
+      true,
+    ),
+  me: () => http.get<UserInfo>('/auth/me'),
+};
+
+export const devhubApi = {
+  listWorkspaces: () => http.get<{ items: Workspace[] }>('/devhub/workspaces'),
+  createWorkspace: (name: string) => http.post<Workspace>('/devhub/workspaces', { name }),
+  listRepos: (workspaceId?: string) =>
+    http.get<{ items: Repo[] }>('/devhub/repos', workspaceId ? { workspace_id: workspaceId } : undefined),
+  createRepo: (payload: {
+    workspace_id: string;
+    name: string;
+    local_path: string;
+    remote_url?: string;
+    default_branch?: string;
+    probe_mode?: string;
+  }) => http.post<Repo>('/devhub/repos', payload),
+
+  getDriftStatus: (reqId: string) => http.get<{ items: DriftStatus[] }>(`/devhub/reqs/${reqId}/drift`),
+  runDriftCheck: (reqId: string) => http.post<{ items: any[] }>(`/devhub/reqs/${reqId}/drift/check`),
+  waiveFileDrift: (codeDriftId: string, reason: string) =>
+    http.post('/devhub/drift/waive', { code_drift_id: codeDriftId, reason }),
+
+  listReqs: (workspaceId?: string) =>
+    http.get<{ items: ReqSummary[] }>('/devhub/reqs', workspaceId ? { workspace_id: workspaceId } : undefined),
+  createReq: (payload: { workspace_id: string; key: string; title: string }) =>
+    http.post<ReqSummary>('/devhub/reqs', payload),
+  getReq: (reqId: string) => http.get<ReqSummary>(`/devhub/reqs/${reqId}`),
+
+  listEntries: (reqId: string, params?: { group_key?: string; severity?: string; state?: string }) =>
+    http.get<{ items: EntryState[] }>(`/devhub/reqs/${reqId}/entries`, params),
+  listResolutions: (entryId: string) =>
+    http.get<{ items: Resolution[] }>(`/devhub/entries/${entryId}/resolutions`),
+  resolveEntry: (
+    entryId: string,
+    payload: {
+      action: 'resolved' | 'reopened' | 'ack_reply' | 'comment' | 'applied';
+      conclusion?: string;
+      evidence?: string;
+      base_rev?: number;
+      base_hash?: string;
+      resolution_id?: string;
+      note?: string;
+    },
+  ) => http.post<any>(`/devhub/entries/${entryId}/resolve`, payload),
+  batchUpsertClarify: (reqId: string, payload: Record<string, any>) =>
+    http.post(`/devhub/reqs/${reqId}/clarify/batch`, payload),
+  listAssumptions: (reqId: string) => http.get<{ items: Assumption[] }>(`/devhub/reqs/${reqId}/assumptions`),
+  updateAssumptionStatus: (id: string, status: Assumption['status']) =>
+    http.post(`/devhub/assumptions/${id}/status`, { status }),
+
+  listArtifacts: (reqId: string, kind?: string) =>
+    http.get<{ items: ArtifactItem[] }>('/devhub/artifacts', { req_id: reqId, ...(kind ? { kind } : {}) }),
+  createArtifact: (payload: { req_id: string; kind: string; title: string; owner_role?: string }) =>
+    http.post<ArtifactItem>('/devhub/artifacts', payload),
+  getArtifact: (artifactId: string) =>
+    http.get<{ artifact: ArtifactItem; blocks: BlockItem[] }>(`/devhub/artifacts/${artifactId}`),
+  applyBlocks: (
+    artifactId: string,
+    patches: Array<{ anchor: string; content_md: string; origin?: string; expect_rev: number }>,
+  ) => http.post<any>(`/devhub/artifacts/${artifactId}/blocks`, { patches }),
+  listDeps: (artifactId: string) =>
+    http.get<{ dependencies: any[]; stale: any[] }>(`/devhub/artifacts/${artifactId}/deps`),
+  manageDep: (artifactId: string, toArtifactId: string) =>
+    http.post(`/devhub/artifacts/${artifactId}/deps`, { to_artifact_id: toArtifactId }),
+  listReviews: (artifactId: string) =>
+    http.get<{ reviews: any[]; comments: any[] }>(`/devhub/artifacts/${artifactId}/reviews`),
+  submitReview: (
+    artifactId: string,
+    payload: {
+      verdict: 'approve' | 'request_changes' | 'reject';
+      summary: string;
+      comments?: Array<{ anchor?: string; content: string }>;
+    },
+  ) => http.post(`/devhub/artifacts/${artifactId}/reviews`, payload),
+  exportArtifactMarkdown: (artifactId: string) =>
+    http.get<{ markdown: string }>(`/devhub/artifacts/${artifactId}/export`),
+  exportArtifactHTML: (artifactId: string) =>
+    http.get<{ html: string }>(`/devhub/artifacts/${artifactId}/export-html`),
+  ensureReqSpec: (reqId: string) => http.post<{ id: string }>(`/devhub/reqs/${reqId}/req-spec`),
+
+  listImplTasks: (reqId: string) =>
+    http.get<{ tasks: ImplTaskItem[]; uncovered_change_points: UncoveredCP[] }>(
+      `/devhub/reqs/${reqId}/impl-tasks`,
+    ),
+  upsertImplTasks: (reqId: string, tasks: ImplTaskItem[]) =>
+    http.post(`/devhub/reqs/${reqId}/impl-tasks`, { tasks }),
+  listChangeRequests: (reqId: string) =>
+    http.get<{ items: ChangeRequestItem[] }>(`/devhub/reqs/${reqId}/change-requests`),
+  createChangeRequest: (reqId: string, reason: string) =>
+    http.post(`/devhub/reqs/${reqId}/change-requests`, { reason }),
+  acceptChangeRequest: (crId: string) => http.post(`/devhub/change-requests/${crId}/accept`),
+
+  checkGate: (reqId: string, stage = 's2_freeze') =>
+    http.get<GateResult>(`/devhub/reqs/${reqId}/gate`, { stage }),
+  advanceStage: (reqId: string, stage: string, changelog?: string) =>
+    http.post<GateResult>(`/devhub/reqs/${reqId}/advance`, { stage, changelog }),
+
+  listWorkItems: (reqId?: string) =>
+    http.get<{ items: any[] }>('/devhub/workitems', reqId ? { req_id: reqId } : undefined),
+  workItemAction: (payload: Record<string, any>) => http.post('/devhub/workitems/action', payload),
+  getACCoverage: (reqId: string) =>
+    http.get<{ ac_coverage: any[]; code_reviews: any[] }>(`/devhub/reqs/${reqId}/coverage`),
+
+  listMyTokens: () => http.get<{ items: PATRecord[] }>('/devhub/tokens'),
+  createToken: (payload: { name: string; scopes: string[]; expires_days?: number }) =>
+    http.post<{ token: string; record: PATRecord }>('/devhub/tokens', payload),
+  revokeToken: (id: string) => http.post(`/devhub/tokens/${id}/revoke`),
+};

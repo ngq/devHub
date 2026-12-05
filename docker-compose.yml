@@ -21,7 +21,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: web/Dockerfile
+      dockerfile: web-devhub/Dockerfile
     image: devhub-web:latest
     container_name: devhub-web
     restart: unless-stopped
@@ -31,3 +31,17 @@ services:
       - backend
     ports:
       - "${WEB_PORT:-13000}:80"
+
+  admin:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    image: devhub-admin:latest
+    container_name: devhub-admin
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - backend
+    ports:
+      - "${ADMIN_PORT:-13001}:80"

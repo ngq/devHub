@@ -15,6 +15,9 @@
 /web/apps/*/dist/
 /web/apps/*/dist.zip
 /web/apps/*/.turbo/
+/web-devhub/node_modules/
+/web-devhub/dist/
+/.env
 
 # Editors and operating systems
 .idea/

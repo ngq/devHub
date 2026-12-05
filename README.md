@@ -51,7 +51,8 @@ docker compose up -d --build
 
 | 服务 | 访问地址 | 说明 |
 |---|---|---|
-| **Web 工作台** | `http://127.0.0.1:13000` | Vue 3 Vben Admin 界面 |
+| **DevHub 研发协同工作台（独立 Web）** | `http://127.0.0.1:13000` | 独立 Vue 3 极简协同工作台（澄清分栏 / 产物评审 / 计划切片 / 工位 / 漂移 / PAT） |
+| **系统后台管理（Vben Admin）** | `http://127.0.0.1:13001` | 独立管理后台（用户 / 角色 / 菜单 / 系统参数 / 审计日志） |
 | **后端健康检查** | `http://127.0.0.1:18080/healthz` | 返回 `status: healthy` |
 | **MCP 端点** | `http://127.0.0.1:13000/mcp` | Streamable HTTP JSON-RPC 2.0（需 PAT） |
 | **默认管理员** | `admin` / `admin123` | 首次登录后建议及时修改密码 |
