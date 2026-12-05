@@ -32,6 +32,7 @@ type Middlewares struct {
 	Auth         gorp.Middleware
 	OperationLog gorp.Middleware
 	Casbin       gorp.Middleware
+	PATAuth      gorp.Middleware
 }
 
 // RouteRegistry 全站唯一路由总装器，按安全域隔离挂载各业务域路由。
@@ -72,6 +73,9 @@ func NewRouteRegistry(
 func (r *RouteRegistry) Register(root gorp.Router, mode ServerMode, mw Middlewares) {
 	if root == nil {
 		return
+	}
+	if r.MCPServer != nil {
+		r.MCPServer.RegisterMCP(root, mw.PATAuth)
 	}
 	v1 := root.Group("/api/v1")
 

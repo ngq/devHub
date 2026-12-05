@@ -1,27 +1,167 @@
 package clarify
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/google/wire"
+	pkgerr "github.com/ngq/admin-platform/internal/pkg/errors"
 	gorp "github.com/ngq/gorp"
 	"github.com/ngq/gorp/framework/httpx"
 )
 
 // ProviderSet 导出 clarify 业务域 Wire 依赖集合。
 var ProviderSet = wire.NewSet(
+	NewStore,
+	NewService,
 	NewHandler,
 )
 
-// Handler 处理大需求澄清、接地、差距表、条目结论与回执相关 HTTP 请求。
-type Handler struct{}
-
-func NewHandler() *Handler {
-	return &Handler{}
+type Handler struct {
+	svc *Service
 }
 
-// Health 返回 clarify 域模块就绪状态（迭代 0 冒烟验证端点）。
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
 func (h *Handler) Health(ctx gorp.Context) {
-	httpx.Success(ctx, map[string]any{
-		"module": "clarify",
-		"status": "ready",
-	})
+	httpx.Success(ctx, map[string]any{"module": "clarify", "status": "ready"})
+}
+
+func (h *Handler) ListReqs(ctx gorp.Context) {
+	list, err := h.svc.ListReqs(ctx.Context(), ctx.Query("workspace_id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) CreateReq(ctx gorp.Context) {
+	var req struct {
+		WorkspaceID string `json:"workspace_id" binding:"required"`
+		Key         string `json:"key" binding:"required"`
+		Title       string `json:"title" binding:"required"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	r, err := h.svc.CreateReq(ctx.Context(), req.WorkspaceID, req.Key, req.Title)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, r)
+}
+
+func (h *Handler) GetReq(ctx gorp.Context) {
+	r, err := h.svc.GetReq(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, r)
+}
+
+func (h *Handler) ListEntries(ctx gorp.Context) {
+	list, err := h.svc.ListEntryStates(
+		ctx.Context(),
+		ctx.Param("id"),
+		ctx.Query("group_key"),
+		ctx.Query("severity"),
+		ctx.Query("state"),
+	)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) ListResolutions(ctx gorp.Context) {
+	list, err := h.svc.ListResolutions(ctx.Context(), ctx.Param("entry_id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) ResolveAdd(ctx gorp.Context) {
+	var in ResolveInput
+	if err := ctx.Bind(&in); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	in.EntryID = ctx.Param("entry_id")
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		in.ActorID = fmt.Sprintf("u:%d", claims.SubjectID)
+		if len(claims.Roles) > 0 && in.ActorRole == "" {
+			in.ActorRole = claims.Roles[0]
+		}
+	}
+	res, err := h.svc.ResolveAdd(ctx.Context(), in)
+	if err != nil {
+		var conflict *ConflictDetail
+		if errors.As(err, &conflict) {
+			httpx.Success(ctx, map[string]any{
+				"ok":       false,
+				"conflict": conflict,
+			})
+			return
+		}
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) ListAssumptions(ctx gorp.Context) {
+	list, err := h.svc.ListAssumptions(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) UpdateAssumptionStatus(ctx gorp.Context) {
+	var req struct {
+		Status string `json:"status" binding:"required"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	if err := h.svc.UpdateAssumptionStatus(ctx.Context(), ctx.Param("assumption_id"), req.Status); err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"updated": true})
+}
+
+func (h *Handler) ListChangePoints(ctx gorp.Context) {
+	list, err := h.svc.ListChangePoints(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) BatchUpsert(ctx gorp.Context) {
+	var in BatchUpsertInput
+	if err := ctx.Bind(&in); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	in.ReqID = ctx.Param("id")
+	res, err := h.svc.BatchUpsert(ctx.Context(), in)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
 }

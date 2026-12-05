@@ -14,6 +14,7 @@ type IAMRoutes struct {
 	menuH   *iam.MenuHandler
 	buttonH *iam.ButtonHandler
 	apiH    *iam.APIHandler
+	patH    *iam.PATHandler
 }
 
 func NewIAMRoutes(
@@ -24,6 +25,7 @@ func NewIAMRoutes(
 	menuH *iam.MenuHandler,
 	buttonH *iam.ButtonHandler,
 	apiH *iam.APIHandler,
+	patH *iam.PATHandler,
 ) *IAMRoutes {
 	return &IAMRoutes{
 		authH:   authH,
@@ -33,6 +35,7 @@ func NewIAMRoutes(
 		menuH:   menuH,
 		buttonH: buttonH,
 		apiH:    apiH,
+		patH:    patH,
 	}
 }
 
@@ -54,6 +57,11 @@ func (r *IAMRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.POST("/auth/password", r.authH.ChangePassword)
 	adminAuth.GET("/auth/codes", r.authH.GetAccessCodes)
 	adminAuth.GET("/menu/all", r.menuH.GetAll)
+	if r.patH != nil {
+		adminAuth.GET("/devhub/tokens", r.patH.ListMine)
+		adminAuth.POST("/devhub/tokens", r.patH.Create)
+		adminAuth.POST("/devhub/tokens/:id/revoke", r.patH.Revoke)
+	}
 }
 
 func (r *IAMRoutes) RegisterAdmin(admin gorp.Router) {

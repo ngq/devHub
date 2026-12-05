@@ -19,4 +19,11 @@ func (r *WorkspaceRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 		return
 	}
 	adminAuth.GET("/devhub/workspace/health", r.h.Health)
+	adminAuth.GET("/devhub/workspaces", r.h.ListWorkspaces)
+	adminAuth.POST("/devhub/workspaces", r.h.CreateWorkspace)
+	adminAuth.GET("/devhub/repos", r.h.ListRepos)
+	adminAuth.POST("/devhub/repos", r.h.CreateRepo)
+	adminAuth.GET("/devhub/reqs/:id/drift", r.h.DriftStatus)
+	adminAuth.POST("/devhub/reqs/:id/drift/check", r.h.DriftCheck)
+	adminAuth.POST("/devhub/drift/waive", r.h.WaiveFileDrift)
 }

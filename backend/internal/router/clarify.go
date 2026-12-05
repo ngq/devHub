@@ -19,4 +19,14 @@ func (r *ClarifyRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 		return
 	}
 	adminAuth.GET("/devhub/clarify/health", r.h.Health)
+	adminAuth.GET("/devhub/reqs", r.h.ListReqs)
+	adminAuth.POST("/devhub/reqs", r.h.CreateReq)
+	adminAuth.GET("/devhub/reqs/:id", r.h.GetReq)
+	adminAuth.GET("/devhub/reqs/:id/entries", r.h.ListEntries)
+	adminAuth.GET("/devhub/reqs/:id/assumptions", r.h.ListAssumptions)
+	adminAuth.GET("/devhub/reqs/:id/change-points", r.h.ListChangePoints)
+	adminAuth.POST("/devhub/reqs/:id/clarify/batch", r.h.BatchUpsert)
+	adminAuth.GET("/devhub/entries/:entry_id/resolutions", r.h.ListResolutions)
+	adminAuth.POST("/devhub/entries/:entry_id/resolve", r.h.ResolveAdd)
+	adminAuth.POST("/devhub/assumptions/:assumption_id/status", r.h.UpdateAssumptionStatus)
 }

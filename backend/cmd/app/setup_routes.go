@@ -70,6 +70,7 @@ func mountRoutes(rt *gorp.HTTPRuntime, app *AppContainer) (*routesync.Registry, 
 		Auth:         middleware.AuthMiddleware(rt.JWT, "user", app.TokenBlacklist),
 		OperationLog: middleware.OperationLog(app.OpLogWriter, nil),
 		Casbin:       middleware.CasbinRBACWithPermissionMode(app.Data.Casbin, resolveMode),
+		PATAuth:      middleware.PATAuthMiddleware(app.PATAuth),
 	}
 
 	app.Routes.Register(routeRegistry.Wrap(rt.Router), mode, mw)

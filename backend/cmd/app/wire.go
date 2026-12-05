@@ -25,6 +25,7 @@ func initApp(rt *gorp.HTTPRuntime) *AppContainer {
 		wire.Bind(new(iam.LoginLogRecorder), new(*audit.LoginLogStore)),
 		wire.Bind(new(middleware.TokenBlacklistChecker), new(*iam.TokenBlacklistStore)),
 		wire.Bind(new(middleware.OperationLogWriter), new(*audit.OperationLogStore)),
+		wire.Bind(new(middleware.PATAuthenticator), new(*iam.PATStore)),
 		newAppContainer,
 	)
 	return nil

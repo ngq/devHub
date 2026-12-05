@@ -20,3 +20,14 @@ func (r *MCPServerRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	}
 	adminAuth.GET("/devhub/mcp/health", r.h.Health)
 }
+
+func (r *MCPServerRoutes) RegisterMCP(root gorp.Router, patMW gorp.Middleware) {
+	if r == nil || r.h == nil {
+		return
+	}
+	if patMW != nil {
+		root.POST("/mcp", r.h.HandleMCP, patMW)
+	} else {
+		root.POST("/mcp", r.h.HandleMCP)
+	}
+}

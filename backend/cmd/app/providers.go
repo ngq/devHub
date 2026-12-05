@@ -20,6 +20,7 @@ type AppContainer struct {
 	RoleSvc        *iam.RoleService
 	TokenBlacklist middleware.TokenBlacklistChecker
 	OpLogWriter    middleware.OperationLogWriter
+	PATAuth        middleware.PATAuthenticator
 }
 
 func newAppContainer(
@@ -28,6 +29,7 @@ func newAppContainer(
 	roleSvc *iam.RoleService,
 	tokenBlacklist middleware.TokenBlacklistChecker,
 	opLogWriter middleware.OperationLogWriter,
+	patAuth middleware.PATAuthenticator,
 ) *AppContainer {
 	return &AppContainer{
 		Data:           data,
@@ -35,6 +37,7 @@ func newAppContainer(
 		RoleSvc:        roleSvc,
 		TokenBlacklist: tokenBlacklist,
 		OpLogWriter:    opLogWriter,
+		PATAuth:        patAuth,
 	}
 }
 
