@@ -268,6 +268,14 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 					out["impl_tasks"] = tasks
 					out["uncovered_change_points"] = uncovered
 				}
+			case "ac_coverage":
+				if cov, err := e.artSvc.ListACCoverage(ctx, args.ReqID); err == nil {
+					out["ac_coverage"] = cov
+				}
+			case "code_reviews":
+				if revs, err := e.artSvc.ListCodeAnchoredReviews(ctx, args.ReqID); err == nil {
+					out["code_reviews"] = revs
+				}
 			}
 		}
 		return out, nil
@@ -392,6 +400,16 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 		}
 		return e.artSvc.UpsertImplTasks(ctx, args.ReqID, args.ArtifactID, args.Tasks)
 
+	case "work_item_action":
+		if !id.EffectiveScopes.Write {
+			return nil, fmt.Errorf("permission denied: write scope required")
+		}
+		var in artifact.WorkItemActionInput
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, err
+		}
+		return e.artSvc.WorkItemAction(ctx, in, actorID, actorRole)
+
 	case "review_submit":
 		if !id.EffectiveScopes.Review {
 			return nil, fmt.Errorf("permission denied: review scope required (AI is forbidden)")
@@ -448,6 +466,7 @@ func phase1Tools() []toolDefinition {
 		{Name: "ctx_pack_get", Description: "物化并获取裁剪后的不可变上下文包快照（仅消费 confirmed 块）", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("阶段名"), "include": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "exclude": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}, "req_id", "stage")},
 		{Name: "dep_manage", Description: "登记同需求上游依赖或执行基线修订 rebase（强制同 req_id）", InputSchema: obj(map[string]any{"from_artifact_id": str("下游产物 ID"), "to_artifact_id": str("上游产物 ID")}, "from_artifact_id", "to_artifact_id")},
 		{Name: "impl_task_upsert", Description: "批量写入实施计划垂直切片任务并自动执行 Kahn 环检测", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "artifact_id": str("可选 impl_plan ID"), "tasks": map[string]any{"type": "array"}}, "req_id", "tasks")},
+		{Name: "work_item_action", Description: "统一工位动作：create / claim（领工位）/ link_commit（关联 commit 并自动物化实现回执）/ submit（提审）", InputSchema: obj(map[string]any{"action": str("create|claim|link_commit|submit"), "work_item_id": str("工位 ID"), "req_id": str("需求 ID"), "artifact_id": str("产物 ID"), "repo_id": str("仓库 ID"), "commit_sha": str("提交哈希"), "ac_refs": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "verify_passed": map[string]any{"type": "boolean"}, "note": str("说明")}, "action")},
 		{Name: "review_submit", Description: "提交 block 级评审并联动 origin 流转（AI 账号硬禁止）", InputSchema: obj(map[string]any{"artifact_id": str("产物 ID"), "verdict": str("approve|request_changes|reject"), "summary": str("评审摘要"), "comments": map[string]any{"type": "array"}}, "artifact_id", "verdict")},
 		{Name: "gate_check", Description: "执行阶段门禁并返回 {passed, missing[], warnings[]}", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("阶段名如 s1_clarify/s2_freeze/s3_design/s4_plan")}, "req_id", "stage")},
 		{Name: "stage_advance", Description: "门禁驱动推进需求阶段或冻结基线（AI 账号禁止调用）", InputSchema: obj(map[string]any{"req_id": str("需求 ID"), "stage": str("目标阶段"), "changelog": str("冻结变更说明")}, "req_id", "stage")},

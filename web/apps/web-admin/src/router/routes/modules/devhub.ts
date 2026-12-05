@@ -48,6 +48,15 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'DevHubWorkItems',
+        path: 'workitems',
+        component: () => import('#/views/devhub/workitem/index.vue'),
+        meta: {
+          icon: 'lucide:hammer',
+          title: '开发工位与 AC 矩阵',
+        },
+      },
+      {
         name: 'DevHubWorkspaces',
         path: 'workspaces',
         component: () => import('#/views/devhub/workspace/index.vue'),

@@ -28,15 +28,15 @@ func TestMCP_InitializeListAndAIGuard(t *testing.T) {
 		t.Fatalf("initialize error: %+v", initResp.Error)
 	}
 
-	// 2. tools/list 应返回 15 个高内聚工具（迭代 1+2）
+	// 2. tools/list 应返回全部 16 个高内聚工具
 	listResp := eng.HandleRPC(ctx, aiID, rpcRequest{JSONRPC: "2.0", ID: 2, Method: "tools/list"})
 	if listResp.Error != nil {
 		t.Fatalf("tools/list error: %+v", listResp.Error)
 	}
 	resMap := listResp.Result.(map[string]any)
 	tools := resMap["tools"].([]toolDefinition)
-	if len(tools) != 15 {
-		t.Fatalf("expected 15 tools (phase 1+2), got %d", len(tools))
+	if len(tools) != 16 {
+		t.Fatalf("expected all 16 MCP tools, got %d", len(tools))
 	}
 
 	// 3. AI 调用 stage_advance 与 review_submit 均必须被硬拦截

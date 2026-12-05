@@ -311,3 +311,55 @@ func (h *Handler) AcceptChangeRequest(ctx gorp.Context) {
 	}
 	httpx.Success(ctx, cr)
 }
+
+func (h *Handler) ListWorkItems(ctx gorp.Context) {
+	list, err := h.svc.ListWorkItems(ctx.Context(), ctx.Query("req_id"), ctx.Query("assignee_id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) WorkItemAction(ctx gorp.Context) {
+	var in WorkItemActionInput
+	if err := ctx.Bind(&in); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	actorID, actorRole := "u:unknown", "dev"
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		actorID = fmt.Sprintf("u:%d", claims.SubjectID)
+		if len(claims.Roles) > 0 {
+			actorRole = claims.Roles[0]
+		}
+	}
+	res, err := h.svc.WorkItemAction(ctx.Context(), in, actorID, actorRole)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) ListACCoverage(ctx gorp.Context) {
+	cov, err := h.svc.ListACCoverage(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	reviews, _ := h.svc.ListCodeAnchoredReviews(ctx.Context(), ctx.Param("id"))
+	httpx.Success(ctx, map[string]any{
+		"ac_coverage":  cov,
+		"code_reviews": reviews,
+	})
+}
+
+func (h *Handler) ExportOfflineHTML(ctx gorp.Context) {
+	htmlDoc, err := h.svc.ExportOfflineHTML(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"html": htmlDoc})
+}

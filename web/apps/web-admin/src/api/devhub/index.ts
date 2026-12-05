@@ -314,6 +314,20 @@ export const devhubApi = {
     requestClient.get<{ markdown: string }>(
       `/devhub/artifacts/${artifactId}/export`,
     ),
+  exportArtifactHTML: (artifactId: string) =>
+    requestClient.get<{ html: string }>(
+      `/devhub/artifacts/${artifactId}/export-html`,
+    ),
+  listWorkItems: (reqId?: string) =>
+    requestClient.get<{ items: any[] }>('/devhub/workitems', {
+      params: reqId ? { req_id: reqId } : undefined,
+    }),
+  workItemAction: (payload: Record<string, any>) =>
+    requestClient.post('/devhub/workitems/action', payload),
+  getACCoverage: (reqId: string) =>
+    requestClient.get<{ ac_coverage: any[]; code_reviews: any[] }>(
+      `/devhub/reqs/${reqId}/coverage`,
+    ),
 
   // PAT Tokens
   listMyTokens: () =>

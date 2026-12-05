@@ -125,6 +125,19 @@ async function exportMarkdown() {
   message.success('Markdown 已复制到剪贴板');
 }
 
+async function downloadOfflineHTML() {
+  if (!activeId.value) return;
+  const res = await devhubApi.exportArtifactHTML(activeId.value);
+  const blob = new Blob([res.html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${activeArtifact.value?.kind || 'artifact'}-${activeArtifact.value?.version || 'v0'}.html`;
+  a.click();
+  URL.revokeObjectURL(url);
+  message.success('离线单 HTML 快照已下载');
+}
+
 onMounted(loadArtifacts);
 </script>
 
@@ -141,6 +154,7 @@ onMounted(loadArtifacts);
         <Button size="small" @click="createArtOpen = true">+ 新建产物</Button>
         <Button size="small" @click="openNewBlock">+ 新建块</Button>
         <Button size="small" @click="exportMarkdown">复制 Markdown</Button>
+        <Button size="small" @click="downloadOfflineHTML">下载离线快照</Button>
       </Space>
     </div>
 

@@ -308,6 +308,77 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 			}
 		}
 
+	case model.StageImplBE, model.StageImplFE:
+		if stale, err := s.store.ListStaleArtifacts(ctx, reqID, ""); err == nil {
+			for _, st := range stale {
+				res.Missing = append(res.Missing, GateIssue{
+					Severity: "hard", Type: "stale_upstream", Target: st.FromArtifactID,
+					Desc: fmt.Sprintf("实现依赖的上游契约已变更为 %s，请复核后再继续", st.CurrentVersion),
+				})
+			}
+		}
+		if cov, err := s.ListACCoverage(ctx, reqID); err == nil {
+			if len(cov) == 0 {
+				res.Missing = append(res.Missing, GateIssue{
+					Severity: "hard", Type: "missing_work_items", Target: reqID,
+					Desc: "尚未创建任何工位或关联实现 commit",
+				})
+			}
+			for _, c := range cov {
+				if c.CommitCount == 0 {
+					res.Missing = append(res.Missing, GateIssue{
+						Severity: "hard", Type: "ac_no_commit", Target: c.ACRef,
+						Desc: fmt.Sprintf("验收标准 %s 尚未关联任何实现 commit", c.ACRef),
+					})
+				}
+			}
+		}
+
+	case model.StageTest:
+		testCases, _ := s.store.ListArtifacts(ctx, reqID, "test_case")
+		if len(testCases) == 0 {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "missing_test_case", Target: reqID,
+				Desc: "尚未产出测试用例产物（test_case）",
+			})
+		}
+		for _, tc := range testCases {
+			blks, _ := s.store.ListBlocks(ctx, tc.ID, nil)
+			for _, b := range blks {
+				if b.Origin != model.OriginConfirmed {
+					res.Missing = append(res.Missing, GateIssue{
+						Severity: "hard", Type: "unconfirmed_test_case", Target: b.Anchor,
+						Desc: fmt.Sprintf("测试用例块 %s 尚未确认（confirmed）", b.Anchor),
+					})
+				}
+			}
+		}
+
+	case model.StageAccept:
+		if stale, err := s.store.ListStaleArtifacts(ctx, reqID, ""); err == nil && len(stale) > 0 {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "stale_artifacts", Target: reqID,
+				Desc: fmt.Sprintf("仍有 %d 处未处理的陈旧产物引用", len(stale)),
+			})
+		}
+		if crs, err := s.store.ListChangeRequests(ctx, reqID); err == nil {
+			for _, cr := range crs {
+				if cr.Status == "open" {
+					res.Missing = append(res.Missing, GateIssue{
+						Severity: "hard", Type: "open_change_request", Target: cr.ID,
+						Desc: "存在未决变更请求（change_request），验收前须关闭",
+					})
+				}
+			}
+		}
+		accArts, _ := s.store.ListArtifacts(ctx, reqID, "acceptance")
+		if len(accArts) == 0 {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "missing_acceptance", Target: reqID,
+				Desc: "缺少产品签署的验收单产物（acceptance）",
+			})
+		}
+
 	default:
 		return nil, errors.BadRequest(fmt.Sprintf("暂不支持或未实现的门禁阶段: %s", stage))
 	}
@@ -347,6 +418,15 @@ func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID,
 	case model.StagePlan:
 		nextStage = model.StageImplBE
 		nextStatus = "implementing"
+	case model.StageImplBE, model.StageImplFE:
+		nextStage = model.StageTest
+		nextStatus = "testing"
+	case model.StageTest:
+		nextStage = model.StageAccept
+		nextStatus = "testing"
+	case model.StageAccept:
+		nextStage = model.StageAccept
+		nextStatus = "accepted"
 	}
 
 	err = s.store.DB(ctx).Transaction(func(tx *gorm.DB) error {
