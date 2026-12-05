@@ -1,130 +1,128 @@
 <template>
-  <div class="page-wrap">
-    <div class="page-head">
+  <div class="max-w-[1320px] w-full mx-auto px-6 py-6 flex flex-col gap-5">
+    <div class="flex items-center justify-between flex-wrap gap-3 pb-3.5" style="border-bottom: 1px solid var(--rule)">
       <div>
-        <h1>工位看板与 AC 验收覆盖（s5–s8）</h1>
-        <p class="muted" style="margin: 4px 0 0; font-size: 13px">
-          认领垂直切片工位、绑定 Git Commit SHA 与 AC 验收项，提交后自动生成实施回执块。
+        <h2 class="m-0 text-[18px] font-semibold">研发工位看板（s5–s8）</h2>
+        <p class="mt-1 mb-0 text-[13px]" style="color: var(--ink-3)">
+          认领垂直切片工位、绑定 Git Commit SHA 与 AC 验收编号，提交后自动生成实施回执块。
         </p>
       </div>
-      <button type="button" class="btn btn--primary" @click="createOpen = true">+ 新建工位</button>
+      <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">
+        <Plus :size="14" />
+        <span>新建工位</span>
+      </button>
     </div>
 
-    <div class="card" style="padding: 0; overflow: hidden; margin-bottom: 20px">
-      <table class="grid-table">
-        <thead>
-          <tr>
-            <th style="width: 140px">工位 ID</th>
-            <th>标题</th>
-            <th style="width: 90px">角色</th>
-            <th style="width: 100px">状态</th>
-            <th style="width: 240px">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="!items.length">
-            <td colspan="5" class="empty-box">暂无工作项工位。</td>
-          </tr>
-          <tr v-for="wi in items" :key="wi.id">
-            <td class="mono">{{ wi.id }}</td>
-            <td>{{ wi.title }}</td>
-            <td><span class="tag">{{ wi.role }}</span></td>
-            <td><span class="tag">{{ wi.status }}</span></td>
-            <td>
-              <div class="row" style="gap: 6px">
-                <button type="button" class="btn btn--sm" @click="doAction('claim', wi.id)">认领</button>
-                <button type="button" class="btn btn--sm" @click="openLink(wi.id)">绑 Commit</button>
-                <button type="button" class="btn btn--sm btn--primary" @click="doAction('submit', wi.id)">提交回执</button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="card">
-      <div class="section-label">AC 验收覆盖矩阵 ({{ acCoverage.length }})</div>
-      <div v-if="!acCoverage.length" class="muted" style="font-size: 13px">暂无 AC 覆盖数据。</div>
-      <table v-else class="grid-table">
-        <thead>
-          <tr>
-            <th>AC 编号</th>
-            <th>用例数</th>
-            <th>状态</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(c, i) in acCoverage" :key="i">
-            <td class="mono">{{ c.ac_id || c.code || JSON.stringify(c) }}</td>
-            <td class="mono">{{ c.case_count ?? '-' }}</td>
-            <td><span class="tag">{{ c.status || 'tracked' }}</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Create Work Item Modal -->
-    <div v-if="createOpen" class="modal-backdrop" @click.self="createOpen = false">
-      <div class="modal-box">
-        <div class="modal-head">
-          <h3>新建工位</h3>
-          <button type="button" class="btn btn--ghost btn--sm" @click="createOpen = false">×</button>
+    <!-- 4-Column Kanban Board -->
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 items-start">
+      <div
+        v-for="col in columns"
+        :key="col.key"
+        class="dh-card dh-card--muted p-3 flex flex-col gap-2.5 min-h-[240px]"
+      >
+        <div class="flex items-center justify-between pb-2" style="border-bottom: 1px solid var(--rule)">
+          <span class="text-[12.5px] font-semibold flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full" :style="{ background: col.dot }" />
+            <span>{{ col.label }}</span>
+          </span>
+          <span class="dh-tag mono">{{ col.items.length }}</span>
         </div>
-        <div class="field">
-          <label>工位标题</label>
-          <input v-model="newWi.title" class="input" placeholder="如：后端切片 t_01 订单扣款实现" />
+
+        <div v-if="!col.items.length" class="text-center py-8 text-[12px]" style="color: var(--ink-4)">
+          暂无工位
         </div>
-        <div class="field">
-          <label>角色</label>
-          <select v-model="newWi.role" class="select">
+
+        <div v-for="wi in col.items" :key="wi.id" class="dh-card p-3 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-1">
+            <span class="mono text-[11px]" style="color: var(--ink-3)">{{ wi.id }}</span>
+            <span class="dh-tag">{{ wi.role }}</span>
+          </div>
+          <div class="text-[13.5px] font-medium leading-snug">{{ wi.title }}</div>
+          <div v-if="wi.commit_sha" class="mono text-[11px] flex items-center gap-1" style="color: var(--ink-2)">
+            <GitCommitHorizontal :size="13" />
+            <span>{{ String(wi.commit_sha).slice(0, 10) }}</span>
+          </div>
+          <div class="flex items-center flex-wrap gap-1 pt-1.5" style="border-top: 1px solid var(--rule)">
+            <button
+              v-if="col.key === 'open'"
+              type="button"
+              class="dh-btn dh-btn--sm"
+              @click="doAction('claim', wi.id)"
+            >
+              认领
+            </button>
+            <button type="button" class="dh-btn dh-btn--sm" @click="openLink(wi.id)">绑 Commit</button>
+            <button
+              v-if="col.key !== 'submitted' && col.key !== 'done'"
+              type="button"
+              class="dh-btn dh-btn--primary dh-btn--sm"
+              @click="doAction('submit', wi.id)"
+            >
+              提交回执
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Create Work Item Dialog -->
+    <UiDialog :open="createOpen" title="新建工位" @update:open="createOpen = $event">
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">工位标题</label>
+          <input v-model="newWi.title" class="dh-input" placeholder="如：后端切片 t_01 订单扣款实现" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">负责角色</label>
+          <select v-model="newWi.role" class="dh-select">
             <option value="be">be（后端）</option>
             <option value="fe">fe（前端）</option>
             <option value="qa">qa（测试）</option>
           </select>
         </div>
-        <div class="row" style="justify-content: flex-end">
-          <button type="button" class="btn" @click="createOpen = false">取消</button>
-          <button type="button" class="btn btn--primary" @click="createWi">创建</button>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="createOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--primary" @click="createWi">创建</button>
         </div>
       </div>
-    </div>
+    </UiDialog>
 
-    <!-- Link Commit Modal -->
-    <div v-if="linkOpen" class="modal-backdrop" @click.self="linkOpen = false">
-      <div class="modal-box">
-        <div class="modal-head">
-          <h3>绑定 Git Commit</h3>
-          <button type="button" class="btn btn--ghost btn--sm" @click="linkOpen = false">×</button>
+    <!-- Link Commit Dialog -->
+    <UiDialog :open="linkOpen" title="绑定 Git Commit 与 AC 验收项" @update:open="linkOpen = $event">
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">仓库 ID</label>
+          <input v-model="linkForm.repo_id" class="dh-input mono" placeholder="如 repo_xxx" />
         </div>
-        <div class="field">
-          <label>仓库 ID</label>
-          <input v-model="linkForm.repo_id" class="input mono" placeholder="如 repo_xxx" />
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">Commit SHA</label>
+          <input v-model="linkForm.commit_sha" class="dh-input mono" placeholder="如 a1b2c3d" />
         </div>
-        <div class="field">
-          <label>Commit SHA</label>
-          <input v-model="linkForm.commit_sha" class="input mono" placeholder="如 a1b2c3d" />
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">覆盖 AC（逗号分隔）</label>
+          <input v-model="linkForm.acs" class="dh-input mono" placeholder="ac.1,ac.2" />
         </div>
-        <div class="field">
-          <label>覆盖 AC（逗号分隔）</label>
-          <input v-model="linkForm.acs" class="input mono" placeholder="如 ac.1,ac.2" />
-        </div>
-        <div class="row" style="justify-content: flex-end">
-          <button type="button" class="btn" @click="linkOpen = false">取消</button>
-          <button type="button" class="btn btn--primary" @click="submitLink">绑定</button>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="linkOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--primary" @click="submitLink">绑定</button>
         </div>
       </div>
-    </div>
+    </UiDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { GitCommitHorizontal, Plus } from 'lucide-vue-next';
 import { devhubApi } from '@/api/devhub';
-import { appStore } from '@/stores/app';
+import { useAppStore } from '@/stores/app';
+import UiDialog from '@/components/ui/UiDialog.vue';
 
-const reqId = computed(() => appStore.activeReqId);
+const route = useRoute();
+const app = useAppStore();
+const reqId = computed(() => String(route.params.reqId || ''));
 const items = ref<any[]>([]);
-const acCoverage = ref<any[]>([]);
 
 const createOpen = ref(false);
 const newWi = reactive({ title: '', role: 'be' });
@@ -132,14 +130,37 @@ const newWi = reactive({ title: '', role: 'be' });
 const linkOpen = ref(false);
 const linkForm = reactive({ work_item_id: '', repo_id: '', commit_sha: '', acs: '' });
 
+const columns = computed(() => [
+  {
+    key: 'open',
+    label: '待认领',
+    dot: 'var(--dot-muted)',
+    items: items.value.filter((i) => !i.status || i.status === 'open' || i.status === 'todo'),
+  },
+  {
+    key: 'in_progress',
+    label: '开发中',
+    dot: 'var(--dot-info)',
+    items: items.value.filter((i) => i.status === 'claimed' || i.status === 'in_progress'),
+  },
+  {
+    key: 'submitted',
+    label: '已提交回执',
+    dot: 'var(--dot-open)',
+    items: items.value.filter((i) => i.status === 'submitted' || i.status === 'in_review'),
+  },
+  {
+    key: 'done',
+    label: '已验收',
+    dot: 'var(--dot-ok)',
+    items: items.value.filter((i) => i.status === 'done' || i.status === 'verified'),
+  },
+]);
+
 async function load() {
   if (!reqId.value) return;
-  const [wRes, cRes] = await Promise.all([
-    devhubApi.listWorkItems(reqId.value).catch(() => ({ items: [] })),
-    devhubApi.getACCoverage(reqId.value).catch(() => ({ ac_coverage: [], code_reviews: [] })),
-  ]);
-  items.value = wRes.items || [];
-  acCoverage.value = cRes.ac_coverage || [];
+  const res = await devhubApi.listWorkItems(reqId.value).catch(() => ({ items: [] }));
+  items.value = res.items || [];
 }
 
 async function createWi() {
@@ -153,20 +174,20 @@ async function createWi() {
     });
     createOpen.value = false;
     newWi.title = '';
-    appStore.notify('已创建工位');
+    app.notify('已创建工位');
     await load();
   } catch (e: any) {
-    appStore.notify(e?.message || '创建失败', 'danger');
+    app.notify(e?.message || '创建失败', 'danger');
   }
 }
 
 async function doAction(action: string, workItemId: string) {
   try {
     await devhubApi.workItemAction({ action, work_item_id: workItemId });
-    appStore.notify(`已执行 ${action}`);
+    app.notify(`已执行 ${action}`);
     await load();
   } catch (e: any) {
-    appStore.notify(e?.message || '操作失败', 'danger');
+    app.notify(e?.message || '操作失败', 'danger');
   }
 }
 
@@ -190,10 +211,10 @@ async function submitLink() {
         .filter(Boolean),
     });
     linkOpen.value = false;
-    appStore.notify('已绑定 Commit');
+    app.notify('已绑定 Commit');
     await load();
   } catch (e: any) {
-    appStore.notify(e?.message || '绑定失败', 'danger');
+    app.notify(e?.message || '绑定失败', 'danger');
   }
 }
 

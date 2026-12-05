@@ -1,15 +1,12 @@
 <template>
-  <div v-if="!reqId" class="empty-box">
-    <div class="empty-box__num">0</div>
-    <p>当前还没有选中的需求</p>
-    <p class="muted" style="font-size: 13px">请先在「需求与门禁」中创建一个中大型需求，或从顶部下拉栏切换。</p>
-    <router-link to="/reqs" class="btn btn--primary" style="margin-top: 8px">前往创建需求</router-link>
-  </div>
-
-  <div v-else class="triage-shell">
-    <!-- Full-width Horizontal Group Rail (spec-clarify style) -->
-    <nav class="group-rail" aria-label="模块分组">
-      <span class="muted" style="font-size: 11px; font-weight: 600; margin-right: 4px">模块</span>
+  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" style="height: calc(100dvh - 134px)">
+    <!-- Horizontal Group Rail (spec-clarify style) -->
+    <nav
+      class="shrink-0 flex flex-wrap items-center gap-1.5 px-4 py-1.5"
+      style="background: var(--surface-1); border-bottom: 1px solid var(--rule)"
+      aria-label="模块分组"
+    >
+      <span class="text-[11px] font-semibold mr-1" style="color: var(--ink-3)">模块</span>
       <button
         type="button"
         class="group-pill"
@@ -17,7 +14,7 @@
         @click="selectedGroup = ''"
       >
         <span>全部</span>
-        <span class="group-pill__count">{{ clarifiedCount }}/{{ entries.length }}</span>
+        <span class="mono text-[11px] opacity-75">{{ clarifiedCount }}/{{ entries.length }}</span>
       </button>
       <button
         v-for="g in groups"
@@ -28,35 +25,61 @@
         @click="selectedGroup = g.key"
       >
         <span>{{ g.key }}</span>
-        <span class="group-pill__count">{{ g.done }}/{{ g.total }}</span>
+        <span class="mono text-[11px] opacity-75">{{ g.done }}/{{ g.total }}</span>
       </button>
 
-      <div style="margin-left: auto" class="row">
-        <div class="progress-inline" :title="`已澄清 ${clarifiedCount}/${entries.length}，待回复 ${awaitingCount}`">
+      <div class="ml-auto flex items-center flex-wrap gap-2">
+        <div class="flex items-center gap-2 text-[12px]" style="color: var(--ink-2)">
           <span>已澄清</span>
-          <div class="progress-track">
-            <div class="progress-fill" :style="{ width: `${progressPercent}%` }" />
+          <div class="w-[72px] h-1.5 rounded-full overflow-hidden" style="background: var(--surface-2)">
+            <div class="h-full transition-all" :style="{ width: `${progressPercent}%`, background: 'var(--accent)' }" />
           </div>
           <span class="mono">{{ clarifiedCount }}/{{ entries.length }}</span>
-          <span v-if="awaitingCount > 0" class="tag tag--awaiting">
-            <span class="tag__dot" />{{ awaitingCount }} 待回复
+          <span v-if="awaitingCount > 0" class="dh-tag dh-tag--awaiting">
+            <span class="dh-tag__dot" />{{ awaitingCount }} 待回复
           </span>
         </div>
-        <button type="button" class="btn btn--sm" @click="showAssumptions = !showAssumptions">
-          假设清单 ({{ unverifiedAssumptions }})
+
+        <button type="button" class="dh-btn dh-btn--sm" @click="openPrdDrawer">
+          <FileText :size="13" />
+          <span>PRD 素材</span>
         </button>
-        <button type="button" class="btn btn--primary btn--sm" @click="openCreateModal">
-          + 新建澄清
+        <button type="button" class="dh-btn dh-btn--sm" @click="showAssumptions = !showAssumptions">
+          <Sparkles :size="13" />
+          <span>假设 ({{ unverifiedAssumptions }})</span>
+        </button>
+        <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="openCreateModal">
+          <Plus :size="13" />
+          <span>新建澄清</span>
         </button>
       </div>
     </nav>
 
-    <!-- Master-Detail Split Panes -->
-    <div class="triage-panes">
-      <!-- Left Master Queue (368px) -->
-      <aside class="triage-master">
-        <div class="master-head">
-          <nav class="status-tabs" aria-label="状态筛选">
+    <!-- Batch Action Strip (when items checked) -->
+    <div
+      v-if="batchSelectedIds.length"
+      class="shrink-0 px-4 py-1.5 flex items-center justify-between gap-2 text-[12px]"
+      style="background: var(--accent-soft); border-bottom: 1px solid var(--rule)"
+    >
+      <span>已勾选 <strong class="mono">{{ batchSelectedIds.length }}</strong> 条已澄清项</span>
+      <div class="flex items-center gap-2">
+        <button type="button" class="dh-btn dh-btn--sm" @click="batchSelectedIds = []">取消选择</button>
+        <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" :disabled="submitting" @click="batchMarkApplied">
+          <CheckCheck :size="13" />
+          <span>批量标记已落地 (applied)</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Master-Detail Panes -->
+    <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[var(--master-width)_minmax(0,1fr)] overflow-hidden">
+      <!-- Left Master Queue -->
+      <aside
+        class="flex flex-col min-h-0"
+        style="background: var(--surface-1); border-right: 1px solid var(--rule)"
+      >
+        <div class="shrink-0 px-3 pb-2.5 flex flex-col gap-2" style="border-bottom: 1px solid var(--rule)">
+          <nav class="flex items-stretch gap-3 h-10 -mx-3 px-3 overflow-x-auto" style="border-bottom: 1px solid var(--rule)">
             <button
               v-for="tab in statusTabs"
               :key="tab.key"
@@ -66,52 +89,48 @@
               @click="statusFilter = tab.key"
             >
               <span>{{ tab.label }}</span>
-              <span class="mono" style="font-size: 11px; opacity: 0.7">{{ tab.count }}</span>
+              <span class="mono text-[11px] opacity-70">{{ tab.count }}</span>
             </button>
           </nav>
 
-          <div class="row" style="gap: 6px">
+          <div class="relative">
             <input
               ref="searchInputRef"
               v-model="keyword"
-              class="input"
+              class="dh-input h-7 text-[12px] pr-7"
               type="search"
-              placeholder="搜索编号、标题或引用（按 / 聚焦）"
-              style="height: 28px; font-size: 12px"
+              placeholder="搜索编号、标题或引用…"
             />
+            <span class="dh-kbd absolute right-2 top-1.5 pointer-events-none">/</span>
           </div>
 
-          <div class="row" style="gap: 6px">
-            <select v-model="severityFilter" class="select" style="height: 26px; padding: 0 6px; font-size: 12px">
+          <div class="flex items-center gap-1.5">
+            <select v-model="severityFilter" class="dh-select h-7 py-0 px-2 text-[12px]">
               <option value="">全部严重度</option>
               <option value="blocking">blocking（阻断）</option>
               <option value="high">high（高）</option>
               <option value="medium">medium（中）</option>
               <option value="low">low（低）</option>
             </select>
-            <select v-model="appliedFilter" class="select" style="height: 26px; padding: 0 6px; font-size: 12px">
+            <select v-model="appliedFilter" class="dh-select h-7 py-0 px-2 text-[12px]">
               <option value="">全部落地状态</option>
               <option value="unapplied">未落地</option>
               <option value="applied">已落地</option>
             </select>
-            <button
-              v-if="hasActiveFilter"
-              type="button"
-              class="btn btn--ghost btn--sm"
-              @click="resetFilters"
-            >
+            <button v-if="hasActiveFilter" type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="resetFilters">
               重置
             </button>
           </div>
         </div>
 
-        <div class="master-list">
-          <div v-if="loadingEntries" class="empty-box" style="padding: 28px 12px">加载中…</div>
-          <div v-else-if="!filteredEntries.length" class="empty-box" style="padding: 36px 14px">
-            <div class="empty-box__num">0</div>
-            <p style="margin: 4px 0; font-size: 13px">当前筛选下暂无条目</p>
-            <p class="muted" style="margin: 0; font-size: 12px">可切换状态或点击「+ 新建澄清」手动录入。</p>
+        <div class="flex-1 overflow-y-auto">
+          <div v-if="loadingEntries" class="p-8 text-center text-[13px]" style="color: var(--ink-3)">加载中…</div>
+          <div v-else-if="!filteredEntries.length" class="p-10 text-center" style="color: var(--ink-3)">
+            <div class="mono text-[24px] font-semibold mb-1" style="color: var(--ink-4)">0</div>
+            <p class="m-0 text-[13px]">当前筛选下暂无条目</p>
+            <p class="mt-1 text-[12px]">切换状态或点击「+ 新建澄清」手动录入。</p>
           </div>
+
           <div
             v-for="item in filteredEntries"
             :key="item.entry_id"
@@ -119,244 +138,307 @@
             :class="{ 'is-selected': selectedEntry?.entry_id === item.entry_id }"
             @click="selectEntry(item)"
           >
-            <div class="queue-item__top">
-              <span class="queue-item__code">{{ item.code }}</span>
-              <div class="row" style="gap: 4px">
-                <span class="tag" :class="`tag--sev-${item.severity}`">{{ item.severity }}</span>
-                <span class="tag" :class="`tag--${item.state}`">
-                  <span class="tag__dot" />{{ stateLabel(item.state) }}
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-if="item.state === 'clarified' && !item.applied"
+                  type="checkbox"
+                  :checked="batchSelectedIds.includes(item.entry_id)"
+                  title="勾选以批量标记已落地"
+                  @click.stop
+                  @change="toggleBatch(item.entry_id)"
+                />
+                <span class="mono text-[11px] font-semibold" style="color: var(--ink-2)">{{ item.code }}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span class="dh-tag" :class="`dh-tag--${item.severity}`">{{ item.severity }}</span>
+                <span class="dh-tag" :class="`dh-tag--${item.state}`">
+                  <span class="dh-tag__dot" />{{ stateLabel(item.state) }}
                 </span>
               </div>
             </div>
-            <div class="queue-item__title">{{ item.title }}</div>
-            <div class="queue-item__meta">
-              <span class="tag">{{ item.group_key || 'general' }}</span>
-              <span v-if="item.awaiting_reply" class="tag tag--awaiting">
-                <span class="tag__dot" />待回复
+            <div class="text-[13px] font-medium leading-snug">{{ item.title }}</div>
+            <div class="flex items-center flex-wrap gap-1 mt-0.5">
+              <span class="dh-tag">{{ item.group_key || 'general' }}</span>
+              <span v-if="item.awaiting_reply" class="dh-tag dh-tag--awaiting">
+                <span class="dh-tag__dot" />待回复
               </span>
-              <span v-if="item.applied" class="tag tag--applied">已落地</span>
-              <span class="mono muted" style="font-size: 10px; margin-left: auto">rev {{ item.rev }}</span>
+              <span v-if="item.applied" class="dh-tag dh-tag--applied">已落地</span>
+              <span class="mono text-[10px] ml-auto" style="color: var(--ink-4)">rev {{ item.rev }}</span>
             </div>
           </div>
         </div>
       </aside>
 
       <!-- Right Detail Reading & Resolution Pane -->
-      <section class="triage-detail">
-        <!-- Assumptions Collapsible Strip -->
-        <div v-if="showAssumptions" class="card card--muted" style="margin: 0 auto 18px; max-width: 860px">
-          <div class="row row--between" style="margin-bottom: 10px">
-            <span class="section-label" style="margin: 0">AI / 业务假设清单（确认或驳回）</span>
-            <button type="button" class="btn btn--ghost btn--sm" @click="showAssumptions = false">收起</button>
+      <section class="overflow-y-auto px-7 py-6" style="background: var(--surface-0)">
+        <!-- Collapsible Assumptions Strip -->
+        <div v-if="showAssumptions" class="dh-card dh-card--muted max-w-[860px] mx-auto mb-5">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="text-[12px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
+              AI / 业务假设清单（确认或驳回）
+            </span>
+            <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="showAssumptions = false">收起</button>
           </div>
-          <div v-if="!assumptions.length" class="muted" style="font-size: 12px">暂无假设记录。</div>
-          <table v-else class="grid-table">
-            <thead>
-              <tr>
-                <th style="width: 90px">编号</th>
-                <th>假设陈述</th>
-                <th style="width: 110px">状态</th>
-                <th style="width: 150px">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="a in assumptions" :key="a.id">
-                <td class="mono">{{ a.code }}</td>
-                <td>
-                  <div>{{ a.statement }}</div>
-                  <div v-if="a.impact" class="muted" style="font-size: 12px">影响：{{ a.impact }}</div>
-                </td>
-                <td><span class="tag">{{ a.status }}</span></td>
-                <td>
-                  <div class="row" style="gap: 4px">
-                    <button
-                      type="button"
-                      class="btn btn--sm"
-                      :disabled="a.status === 'confirmed'"
-                      @click="setAssumption(a.id, 'confirmed')"
-                    >
-                      确认
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn--sm btn--danger"
-                      :disabled="a.status === 'rejected'"
-                      @click="setAssumption(a.id, 'rejected')"
-                    >
-                      驳回
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <div v-if="!assumptions.length" class="text-[12px]" style="color: var(--ink-3)">暂无假设记录。</div>
+          <div v-else class="flex flex-col gap-2">
+            <div
+              v-for="a in assumptions"
+              :key="a.id"
+              class="flex items-start justify-between gap-3 p-2.5 border"
+              style="background: var(--surface-0); border-color: var(--rule); border-radius: var(--radius)"
+            >
+              <div class="text-[13px]">
+                <span class="mono font-semibold mr-1.5">{{ a.code }}</span>
+                <span>{{ a.statement }}</span>
+                <div v-if="a.impact" class="text-[12px] mt-0.5" style="color: var(--ink-3)">影响：{{ a.impact }}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="dh-tag">{{ a.status }}</span>
+                <button
+                  type="button"
+                  class="dh-btn dh-btn--sm"
+                  :disabled="a.status === 'confirmed'"
+                  @click="setAssumption(a.id, 'confirmed')"
+                >
+                  确认
+                </button>
+                <button
+                  type="button"
+                  class="dh-btn dh-btn--sm dh-btn--danger"
+                  :disabled="a.status === 'rejected'"
+                  @click="setAssumption(a.id, 'rejected')"
+                >
+                  驳回
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div v-if="!selectedEntry" class="empty-box">
-          <div class="empty-box__num">0</div>
-          <p>选择左侧一条澄清项开始审阅与决议</p>
-          <p class="muted" style="font-size: 12px">
-            快捷键：<span class="kbd">J</span> / <span class="kbd">K</span> 切换条目 ·
-            <span class="kbd">/</span> 搜索 · <span class="kbd">⌘↵</span> 提交结论
+        <!-- Empty State -->
+        <div v-if="!selectedEntry" class="text-center py-20" style="color: var(--ink-3)">
+          <div class="mono text-[28px] font-semibold mb-1" style="color: var(--ink-4)">0</div>
+          <p class="m-0 text-[14px]">选择左侧一条澄清项开始审阅与决议</p>
+          <p class="mt-2 text-[12px]">
+            快捷键：<span class="dh-kbd">J</span> / <span class="dh-kbd">K</span> 切换条目 ·
+            <span class="dh-kbd">/</span> 搜索 · <span class="dh-kbd">⌘↵</span> 提交结论
           </p>
         </div>
 
-        <div v-else class="detail-container">
-          <!-- Detail Header -->
-          <div class="row row--between row--wrap" style="border-bottom: 1px solid var(--rule); padding-bottom: 14px">
-            <div style="min-width: 0; flex: 1">
-              <div class="row row--wrap" style="gap: 6px; margin-bottom: 6px">
-                <span class="mono" style="font-size: 12px; font-weight: 600">{{ selectedEntry.code }}</span>
-                <span class="tag" :class="`tag--${selectedEntry.state}`">
-                  <span class="tag__dot" />{{ stateLabel(selectedEntry.state) }}
+        <!-- Selected Entry Detail -->
+        <div v-else class="max-w-[860px] mx-auto flex flex-col gap-4 pb-10">
+          <!-- Header -->
+          <div class="flex items-start justify-between flex-wrap gap-3 pb-3.5" style="border-bottom: 1px solid var(--rule)">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center flex-wrap gap-1.5 mb-1.5">
+                <span class="mono text-[12px] font-semibold" style="color: var(--accent)">{{ selectedEntry.code }}</span>
+                <span class="dh-tag" :class="`dh-tag--${selectedEntry.state}`">
+                  <span class="dh-tag__dot" />{{ stateLabel(selectedEntry.state) }}
                 </span>
-                <span class="tag" :class="`tag--sev-${selectedEntry.severity}`">
-                  {{ selectedEntry.severity }}
+                <span class="dh-tag" :class="`dh-tag--${selectedEntry.severity}`">{{ selectedEntry.severity }}</span>
+                <span class="dh-tag">{{ selectedEntry.group_key || 'general' }}</span>
+                <span v-if="selectedEntry.awaiting_reply" class="dh-tag dh-tag--awaiting">
+                  <span class="dh-tag__dot" />待回复
                 </span>
-                <span class="tag">{{ selectedEntry.group_key || 'general' }}</span>
-                <span v-if="selectedEntry.awaiting_reply" class="tag tag--awaiting">
-                  <span class="tag__dot" />待回复
-                </span>
-                <span v-if="selectedEntry.applied" class="tag tag--applied">已落地</span>
-                <span class="mono muted" style="font-size: 11px">
+                <span v-if="selectedEntry.applied" class="dh-tag dh-tag--applied">已落地</span>
+                <span class="mono text-[11px]" style="color: var(--ink-4)">
                   rev {{ selectedEntry.rev }} · {{ (selectedEntry.content_hash || '').slice(0, 8) }}
                 </span>
               </div>
-              <h2 style="margin: 0; font-size: 20px; font-weight: 600; line-height: 1.35">
-                {{ selectedEntry.title }}
-              </h2>
+              <h2 class="m-0 text-[20px] font-semibold leading-snug">{{ selectedEntry.title }}</h2>
             </div>
 
-            <div class="row" style="gap: 6px">
-              <button type="button" class="btn btn--sm" :disabled="selectedIndex <= 0" @click="stepEntry(-1)">
-                ← 上一条
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" class="dh-btn dh-btn--sm" :disabled="selectedIndex <= 0" @click="stepEntry(-1)">
+                <ChevronLeft :size="14" />
+                <span>上一条</span>
               </button>
               <button
                 type="button"
-                class="btn btn--sm"
+                class="dh-btn dh-btn--sm"
                 :disabled="selectedIndex < 0 || selectedIndex >= filteredEntries.length - 1"
                 @click="stepEntry(1)"
               >
-                下一条 →
+                <span>下一条</span>
+                <ChevronRight :size="14" />
               </button>
             </div>
           </div>
 
-          <!-- Problem Body & Code Reference -->
-          <div class="card">
-            <div class="row row--between" style="margin-bottom: 8px">
-              <span class="section-label" style="margin: 0">问题描述与上下文</span>
-              <span v-if="selectedEntry.source_ref" class="mono muted" style="font-size: 12px">
-                引用：{{ selectedEntry.source_ref }}
+          <!-- Problem Body (Rendered Markdown + Source Ref Preview) -->
+          <div class="dh-card flex flex-col gap-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="text-[11px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
+                问题描述与上下文
               </span>
+              <button
+                v-if="selectedEntry.source_ref"
+                type="button"
+                class="dh-btn dh-btn--ghost dh-btn--sm mono text-[11px]"
+                @click="showRefPreview = !showRefPreview"
+              >
+                <FileCode2 :size="13" />
+                <span>引用：{{ selectedEntry.source_ref }}</span>
+              </button>
             </div>
-            <pre class="code-box" style="background: transparent; border: none; padding: 0; font-family: var(--font-sans); font-size: 14px">{{ selectedEntry.body_md || '（暂无详细正文描述，可在下方补充讨论或决议）' }}</pre>
+
+            <div v-if="showRefPreview && selectedEntry.source_ref" class="dh-alert text-[12px]">
+              <div class="flex items-center justify-between mb-1">
+                <strong class="mono">{{ selectedEntry.source_ref }}</strong>
+                <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="showRefPreview = false">收起</button>
+              </div>
+              <p class="m-0" style="color: var(--ink-2)">
+                可点击顶部「PRD 素材」对照原始需求文档，或在 IDE 中通过 MCP 工具 `code_read` / `code_symbol` 读取精确行号上下文。
+              </p>
+            </div>
+
+            <MarkdownView
+              v-if="selectedEntry.body_md"
+              :content="selectedEntry.body_md"
+            />
+            <p v-else class="m-0 text-[13px]" style="color: var(--ink-3)">
+              （暂无详细正文描述，可在下方补充讨论或决议）
+            </p>
+
+            <!-- Candidate Option One-Click Adopt Pills -->
+            <div
+              v-if="candidateOptions.length"
+              class="pt-3 flex flex-col gap-1.5"
+              style="border-top: 1px dashed var(--rule)"
+            >
+              <span class="text-[11px] font-semibold" style="color: var(--ink-3)">
+                检测到候选方案（点击一键采纳到决议框）
+              </span>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="(opt, idx) in candidateOptions"
+                  :key="idx"
+                  type="button"
+                  class="dh-btn dh-btn--sm"
+                  @click="adoptOption(opt)"
+                >
+                  <span class="font-semibold">{{ opt.label }}</span>
+                  <span class="truncate max-w-[260px]" style="color: var(--ink-2)">{{ opt.text }}</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <!-- 409 Side-by-Side Merge Conflict Drawer -->
-          <div v-if="conflictData" class="alert alert--danger">
-            <div class="row row--between" style="margin-bottom: 8px">
-              <strong>并发写入冲突（409 基线已更新）</strong>
-              <button type="button" class="btn btn--sm" @click="conflictData = null">关闭</button>
+          <!-- 409 Side-by-Side Diff Merge Drawer -->
+          <div v-if="conflictData" class="dh-alert dh-alert--danger flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <strong>并发写入冲突（409 基线已更新 · 差异对照）</strong>
+              <button type="button" class="dh-btn dh-btn--sm" @click="conflictData = null">关闭</button>
             </div>
-            <p style="margin: 0 0 10px; font-size: 12px">
-              你在编辑期间，服务端该条目已更新为新版本。请对照两侧内容后决定是否基于最新基线重新提交：
-            </p>
-            <div class="merge-grid">
-              <div class="card">
-                <div class="section-label">你的待提交内容</div>
-                <pre class="code-box">{{ formConclusion }}</pre>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div class="dh-card p-3">
+                <div class="text-[11px] font-semibold mb-1.5" style="color: var(--ink-3)">你的待提交内容</div>
+                <pre class="mono text-[12px] m-0 whitespace-pre-wrap">{{ formConclusion }}</pre>
               </div>
-              <div class="card">
-                <div class="section-label">服务端最新基线</div>
-                <pre class="code-box">{{ JSON.stringify(conflictData, null, 2) }}</pre>
+              <div class="dh-card p-3">
+                <div class="text-[11px] font-semibold mb-1.5" style="color: var(--ink-3)">行级 Diff（对比服务端最新基线）</div>
+                <div class="mono text-[12px] flex flex-col">
+                  <div
+                    v-for="(part, i) in conflictDiffParts"
+                    :key="i"
+                    class="px-1.5 py-0.5 whitespace-pre-wrap"
+                    :style="{
+                      background: part.added ? 'var(--diff-add-bg)' : part.removed ? 'var(--diff-del-bg)' : 'transparent',
+                    }"
+                  >
+                    {{ part.added ? '+ ' : part.removed ? '- ' : '  ' }}{{ part.value }}
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="row" style="margin-top: 10px">
-              <button type="button" class="btn btn--primary btn--sm" @click="reloadAndRetry">
+            <div>
+              <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="reloadAndRetry">
                 拉取最新基线并重试提交
               </button>
             </div>
           </div>
 
           <!-- Resolution & Discussion Timeline -->
-          <div>
-            <div class="row row--between" style="margin-bottom: 8px">
-              <span class="section-label" style="margin: 0">决议与讨论记录 ({{ resolutions.length }})</span>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
+                决议与讨论记录 ({{ resolutions.length }})
+              </span>
               <button
                 v-if="selectedEntry.state === 'clarified' && !selectedEntry.applied"
                 type="button"
-                class="btn btn--sm"
+                class="dh-btn dh-btn--sm"
                 :disabled="submitting"
                 @click="markApplied"
               >
-                ✓ 人工标记已落地 (applied)
+                <Check :size="13" />
+                <span>人工标记已落地 (applied)</span>
               </button>
             </div>
 
-            <div v-if="!resolutions.length" class="card card--muted muted" style="font-size: 13px">
+            <div v-if="!resolutions.length" class="dh-card dh-card--muted text-[13px]" style="color: var(--ink-3)">
               尚无决议或讨论记录。在下方提交澄清结论后，条目将自动转为「已澄清」。
             </div>
 
-            <div v-else style="display: flex; flex-direction: column; gap: 8px">
-              <div v-for="res in resolutions" :key="res.id" class="card card--muted" style="padding: 12px 14px">
-                <div class="row row--between" style="margin-bottom: 6px; font-size: 12px">
-                  <div class="row" style="gap: 6px">
-                    <span class="tag" :class="res.action === 'applied' ? 'tag--applied' : ''">
-                      {{ actionLabel(res.action) }}
-                    </span>
-                    <span class="mono muted">base rev {{ res.base_rev }}</span>
-                  </div>
-                  <span class="mono muted">{{ formatTime(res.created_at) }}</span>
+            <div
+              v-for="res in resolutions"
+              :key="res.id"
+              class="dh-card dh-card--muted p-3.5 flex flex-col gap-1.5"
+            >
+              <div class="flex items-center justify-between text-[12px]">
+                <div class="flex items-center gap-1.5">
+                  <span class="dh-tag" :class="res.action === 'applied' ? 'dh-tag--applied' : ''">
+                    {{ actionLabel(res.action) }}
+                  </span>
+                  <span class="mono text-[11px]" style="color: var(--ink-4)">base rev {{ res.base_rev }}</span>
                 </div>
-                <div v-if="res.conclusion" style="white-space: pre-wrap; font-size: 13px">
-                  {{ res.conclusion }}
-                </div>
-                <div v-if="res.evidence" class="muted" style="margin-top: 6px; font-size: 12px">
-                  依据 / 备注：{{ res.evidence }}
-                </div>
+                <span class="mono text-[11px]" style="color: var(--ink-4)">{{ formatTime(res.created_at) }}</span>
+              </div>
+              <MarkdownView v-if="res.conclusion" :content="res.conclusion" />
+              <div v-if="res.evidence" class="text-[12px]" style="color: var(--ink-3)">
+                依据 / 备注：{{ res.evidence }}
               </div>
             </div>
           </div>
 
-          <!-- Action & Resolution Composer -->
-          <div class="card">
-            <div class="row row--wrap" style="gap: 6px; margin-bottom: 10px">
+          <!-- Action Composer -->
+          <div class="dh-card flex flex-col gap-2.5">
+            <div class="flex items-center flex-wrap gap-1.5">
               <button
                 v-for="act in composerActions"
                 :key="act.key"
                 type="button"
-                class="btn btn--sm"
-                :class="{ 'btn--primary': formAction === act.key }"
+                class="dh-btn dh-btn--sm"
+                :class="formAction === act.key ? 'dh-btn--primary' : ''"
                 @click="formAction = act.key"
               >
                 {{ act.label }}
               </button>
             </div>
 
-            <div class="field" style="margin-bottom: 10px">
-              <textarea
-                v-model="formConclusion"
-                class="textarea"
-                rows="4"
-                :placeholder="composerPlaceholder"
-                @keydown.meta.enter.prevent="submitResolution"
-                @keydown.ctrl.enter.prevent="submitResolution"
-              />
-            </div>
+            <textarea
+              v-model="formConclusion"
+              class="dh-textarea"
+              rows="4"
+              :placeholder="composerPlaceholder"
+              @keydown.meta.enter.prevent="submitResolution"
+              @keydown.ctrl.enter.prevent="submitResolution"
+            />
 
-            <div class="row row--between row--wrap" style="gap: 8px">
+            <div class="flex items-center justify-between flex-wrap gap-2">
               <input
                 v-model="formEvidence"
-                class="input"
-                style="flex: 1; min-width: 220px; height: 30px"
+                class="dh-input flex-1 min-w-[220px] h-8"
                 placeholder="依据或文档链接（选填，如会议纪要 / PR / 规格段落）"
               />
-              <div class="row" style="gap: 6px">
-                <span class="muted" style="font-size: 11px"><span class="kbd">⌘↵</span> 提交并跳下一条</span>
+              <div class="flex items-center gap-2">
+                <span class="text-[11px]" style="color: var(--ink-3)">
+                  <span class="dh-kbd">⌘↵</span> 提交并跳下一条
+                </span>
                 <button
                   type="button"
-                  class="btn btn--primary"
+                  class="dh-btn dh-btn--primary"
                   :disabled="submitting || !formConclusion.trim()"
                   @click="submitResolution"
                 >
@@ -369,25 +451,21 @@
       </section>
     </div>
 
-    <!-- Manual Create Clarify Entry Modal (Human-AI Parity) -->
-    <div v-if="createModalOpen" class="modal-backdrop" @click.self="createModalOpen = false">
-      <div class="modal-box">
-        <div class="modal-head">
-          <h3>手动新建澄清条目</h3>
-          <button type="button" class="btn btn--ghost btn--sm" @click="createModalOpen = false">×</button>
-        </div>
-        <div class="row" style="gap: 10px">
-          <div class="field" style="flex: 1">
-            <label>条目编号 (code)</label>
-            <input v-model="newEntry.code" class="input mono" placeholder="如 Q-001" />
+    <!-- Manual Create Clarify Entry Dialog -->
+    <UiDialog :open="createModalOpen" title="手动新建澄清条目" @update:open="createModalOpen = $event">
+      <div class="flex flex-col gap-3">
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] font-medium" style="color: var(--ink-2)">条目编号</label>
+            <input v-model="newEntry.code" class="dh-input mono" placeholder="Q-001" />
           </div>
-          <div class="field" style="flex: 1">
-            <label>模块分组 (group_key)</label>
-            <input v-model="newEntry.group_key" class="input" placeholder="如 auth / billing" />
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] font-medium" style="color: var(--ink-2)">模块分组</label>
+            <input v-model="newEntry.group_key" class="dh-input" placeholder="auth / billing" />
           </div>
-          <div class="field" style="width: 130px">
-            <label>严重度</label>
-            <select v-model="newEntry.severity" class="select">
+          <div class="flex flex-col gap-1">
+            <label class="text-[12px] font-medium" style="color: var(--ink-2)">严重度</label>
+            <select v-model="newEntry.severity" class="dh-select">
               <option value="blocking">blocking</option>
               <option value="high">high</option>
               <option value="medium">medium</option>
@@ -395,41 +473,77 @@
             </select>
           </div>
         </div>
-        <div class="field">
-          <label>问题标题</label>
-          <input v-model="newEntry.title" class="input" placeholder="用业务语言一句话概括待确认问题" />
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">问题标题</label>
+          <input v-model="newEntry.title" class="dh-input" placeholder="用业务语言一句话概括待确认问题" />
         </div>
-        <div class="field">
-          <label>来源引用（选填）</label>
-          <input v-model="newEntry.source_ref" class="input mono" placeholder="如 docs/prd.md#L42-L58" />
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">来源引用（选填）</label>
+          <input v-model="newEntry.source_ref" class="dh-input mono" placeholder="docs/prd.md#L42-L58" />
         </div>
-        <div class="field">
-          <label>详细说明（现状 / 冲突 / 选项对比）</label>
-          <textarea v-model="newEntry.body_md" class="textarea" rows="5" placeholder="描述背景、影响与候选方案…" />
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">详细说明（支持 Markdown 及「方案 A：...」候选选项）</label>
+          <textarea v-model="newEntry.body_md" class="dh-textarea" rows="5" />
         </div>
-        <div class="row" style="justify-content: flex-end">
-          <button type="button" class="btn" @click="createModalOpen = false">取消</button>
-          <button type="button" class="btn btn--primary" :disabled="creating" @click="createManualEntry">
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="createModalOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--primary" :disabled="creating" @click="createManualEntry">
             {{ creating ? '创建中…' : '创建条目' }}
           </button>
         </div>
       </div>
-    </div>
+    </UiDialog>
+
+    <!-- PRD Raw Source Drawer Dialog -->
+    <UiDialog :open="prdModalOpen" title="原始 PRD 素材（存入 req_spec #raw_prd）" wide @update:open="prdModalOpen = $event">
+      <div class="flex flex-col gap-3">
+        <p class="m-0 text-[12.5px]" style="color: var(--ink-3)">
+          PM 可直接将原始 PRD 粘贴到此处保存为需求基线的 `#raw_prd` 块；随后既可人工对照拆澄清条目，也可让 AI 执行 `devhub audit` 自动审阅。
+        </p>
+        <textarea v-model="prdText" class="dh-textarea mono" rows="14" placeholder="粘贴原始 Markdown PRD 内容…" />
+        <div class="flex justify-end gap-2">
+          <button type="button" class="dh-btn" @click="prdModalOpen = false">关闭</button>
+          <button type="button" class="dh-btn dh-btn--primary" :disabled="savingPrd" @click="savePrdSource">
+            {{ savingPrd ? '保存中…' : '保存 PRD 素材' }}
+          </button>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { diffLines } from 'diff';
+import {
+  Check,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  FileCode2,
+  FileText,
+  Plus,
+  Sparkles,
+} from 'lucide-vue-next';
 import { devhubApi, type Assumption, type EntryState, type Resolution } from '@/api/devhub';
-import { appStore } from '@/stores/app';
+import { useAppStore } from '@/stores/app';
+import { extractCandidateOptions } from '@/utils/markdown';
+import MarkdownView from '@/components/ui/MarkdownView.vue';
+import UiDialog from '@/components/ui/UiDialog.vue';
 
-const reqId = computed(() => appStore.activeReqId);
+const route = useRoute();
+const app = useAppStore();
+const reqId = computed(() => String(route.params.reqId || ''));
+
 const entries = ref<EntryState[]>([]);
 const assumptions = ref<Assumption[]>([]);
 const resolutions = ref<Resolution[]>([]);
 const loadingEntries = ref(false);
 const selectedEntry = ref<EntryState | null>(null);
 const showAssumptions = ref(false);
+const showRefPreview = ref(false);
+const batchSelectedIds = ref<string[]>([]);
 
 const selectedGroup = ref('');
 const statusFilter = ref<'pending' | 'open' | 'stale' | 'awaiting' | 'clarified' | 'all'>('pending');
@@ -455,6 +569,12 @@ const newEntry = reactive({
   body_md: '',
 });
 
+const prdModalOpen = ref(false);
+const prdText = ref('');
+const prdArtifactId = ref('');
+const prdBlockRev = ref(0);
+const savingPrd = ref(false);
+
 const composerActions = [
   { key: 'resolved' as const, label: '提交澄清结论' },
   { key: 'comment' as const, label: '讨论 / 追问' },
@@ -463,10 +583,21 @@ const composerActions = [
 ];
 
 const composerPlaceholder = computed(() => {
-  if (formAction.value === 'resolved') return '写下明确的业务决议结论（提交后条目将变为「已澄清」）…';
+  if (formAction.value === 'resolved') return '写下明确的业务决议结论（支持 Markdown，提交后自动变为「已澄清」）…';
   if (formAction.value === 'comment') return '提出追问或补充讨论意见…';
   if (formAction.value === 'ack_reply') return '回复追问并消除「待回复」标记…';
   return '说明为何需要重新打开该澄清项…';
+});
+
+const candidateOptions = computed(() => extractCandidateOptions(selectedEntry.value?.body_md));
+
+const conflictDiffParts = computed(() => {
+  if (!conflictData.value) return [];
+  const serverStr =
+    typeof conflictData.value === 'string'
+      ? conflictData.value
+      : JSON.stringify(conflictData.value, null, 2);
+  return diffLines(serverStr, formConclusion.value || '');
 });
 
 const groups = computed(() => {
@@ -548,29 +679,62 @@ function resetFilters() {
 }
 
 function stateLabel(s: string) {
-  const m: Record<string, string> = {
-    open: '未澄清',
-    clarified: '已澄清',
-    stale: '已过期',
-    reopened: '已重开',
-  };
-  return m[s] || s;
+  return ({ open: '未澄清', clarified: '已澄清', stale: '已过期', reopened: '已重开' } as Record<string, string>)[s] || s;
 }
 
 function actionLabel(a: string) {
-  const m: Record<string, string> = {
-    resolved: '澄清结论',
-    comment: '讨论 / 追问',
-    ack_reply: '回复追问',
-    reopened: '重新打开',
-    applied: '已落地回执',
-  };
-  return m[a] || a;
+  return (
+    ({
+      resolved: '澄清结论',
+      comment: '讨论 / 追问',
+      ack_reply: '回复追问',
+      reopened: '重新打开',
+      applied: '已落地回执',
+    } as Record<string, string>)[a] || a
+  );
 }
 
 function formatTime(t?: string) {
-  if (!t) return '';
-  return t.replace('T', ' ').slice(0, 19);
+  return t ? t.replace('T', ' ').slice(0, 19) : '';
+}
+
+function adoptOption(opt: { label: string; text: string }) {
+  formAction.value = 'resolved';
+  formConclusion.value = `采纳 ${opt.label}：${opt.text}`;
+}
+
+function toggleBatch(id: string) {
+  if (batchSelectedIds.value.includes(id)) {
+    batchSelectedIds.value = batchSelectedIds.value.filter((x) => x !== id);
+  } else {
+    batchSelectedIds.value.push(id);
+  }
+}
+
+async function batchMarkApplied() {
+  submitting.value = true;
+  let ok = 0;
+  try {
+    for (const id of batchSelectedIds.value) {
+      const item = entries.value.find((e) => e.entry_id === id);
+      if (!item) continue;
+      await devhubApi.resolveEntry(item.entry_id, {
+        action: 'applied',
+        resolution_id: item.latest_res_id,
+        base_rev: item.rev,
+        base_hash: item.content_hash,
+        note: '批量人工确认已落地',
+      });
+      ok++;
+    }
+    batchSelectedIds.value = [];
+    app.notify(`已批量标记 ${ok} 条为「已落地」`);
+    await loadData(selectedEntry.value?.entry_id);
+  } catch (e: any) {
+    app.notify(e?.message || '批量标记部分失败', 'danger');
+  } finally {
+    submitting.value = false;
+  }
 }
 
 async function loadData(keepEntryId?: string) {
@@ -586,11 +750,9 @@ async function loadData(keepEntryId?: string) {
 
     const targetId = keepEntryId || selectedEntry.value?.entry_id;
     const found = entries.value.find((e) => e.entry_id === targetId);
-    if (found) {
-      await selectEntry(found);
-    } else if (filteredEntries.value.length) {
-      await selectEntry(filteredEntries.value[0]);
-    } else if (entries.value.length) {
+    if (found) await selectEntry(found);
+    else if (filteredEntries.value.length) await selectEntry(filteredEntries.value[0]);
+    else if (entries.value.length) {
       statusFilter.value = 'all';
       await selectEntry(entries.value[0]);
     } else {
@@ -605,6 +767,7 @@ async function loadData(keepEntryId?: string) {
 async function selectEntry(item: EntryState) {
   selectedEntry.value = item;
   conflictData.value = null;
+  showRefPreview.value = false;
   try {
     const res = await devhubApi.listResolutions(item.entry_id);
     resolutions.value = res.items || [];
@@ -633,19 +796,19 @@ async function submitResolution() {
     });
     if (res && res.ok === false && res.conflict) {
       conflictData.value = res.conflict;
-      appStore.notify('检测到并发基线冲突，请对比右侧最新内容', 'danger');
+      app.notify('检测到并发基线冲突，请对照差异', 'danger');
       return;
     }
     formConclusion.value = '';
     formEvidence.value = '';
-    appStore.notify('已提交记录');
+    app.notify('已提交记录');
     const nextCandidate =
       formAction.value === 'resolved'
         ? filteredEntries.value.find((e) => e.entry_id !== current.entry_id)
         : undefined;
-    await loadData(nextCandidate?.entry_id || current.entry_id);
+    await Promise.all([loadData(nextCandidate?.entry_id || current.entry_id), app.refreshReqs()]);
   } catch (e: any) {
-    appStore.notify(e?.message || '提交失败', 'danger');
+    app.notify(e?.message || '提交失败', 'danger');
   } finally {
     submitting.value = false;
   }
@@ -670,10 +833,10 @@ async function markApplied() {
       base_hash: current.content_hash,
       note: '人工确认已合入基线文档',
     });
-    appStore.notify('已标记为「已落地」');
+    app.notify('已标记为「已落地」');
     await loadData(current.entry_id);
   } catch (e: any) {
-    appStore.notify(e?.message || '标记失败', 'danger');
+    app.notify(e?.message || '标记失败', 'danger');
   } finally {
     submitting.value = false;
   }
@@ -682,10 +845,10 @@ async function markApplied() {
 async function setAssumption(id: string, status: Assumption['status']) {
   try {
     await devhubApi.updateAssumptionStatus(id, status);
-    appStore.notify(`假设状态已更新为 ${status}`);
+    app.notify(`假设状态已更新为 ${status}`);
     await loadData(selectedEntry.value?.entry_id);
   } catch (e: any) {
-    appStore.notify(e?.message || '更新失败', 'danger');
+    app.notify(e?.message || '更新失败', 'danger');
   }
 }
 
@@ -701,7 +864,7 @@ function openCreateModal() {
 
 async function createManualEntry() {
   if (!reqId.value || !newEntry.code.trim() || !newEntry.title.trim()) {
-    appStore.notify('请填写条目编号和标题', 'danger');
+    app.notify('请填写条目编号和标题', 'danger');
     return;
   }
   creating.value = true;
@@ -720,12 +883,48 @@ async function createManualEntry() {
       ],
     });
     createModalOpen.value = false;
-    appStore.notify(`已创建澄清条目 ${newEntry.code}`);
-    await loadData();
+    app.notify(`已创建澄清条目 ${newEntry.code}`);
+    await Promise.all([loadData(), app.refreshReqs()]);
   } catch (e: any) {
-    appStore.notify(e?.message || '创建失败', 'danger');
+    app.notify(e?.message || '创建失败', 'danger');
   } finally {
     creating.value = false;
+  }
+}
+
+async function openPrdDrawer() {
+  if (!reqId.value) return;
+  prdModalOpen.value = true;
+  try {
+    const ensured = await devhubApi.ensureReqSpec(reqId.value);
+    prdArtifactId.value = ensured.id;
+    const detail = await devhubApi.getArtifact(ensured.id);
+    const rawBlock = (detail.blocks || []).find((b) => b.anchor === 'raw_prd');
+    prdText.value = rawBlock?.content_md || '';
+    prdBlockRev.value = rawBlock?.rev || 0;
+  } catch {
+    prdText.value = '';
+  }
+}
+
+async function savePrdSource() {
+  if (!prdArtifactId.value) return;
+  savingPrd.value = true;
+  try {
+    await devhubApi.applyBlocks(prdArtifactId.value, [
+      {
+        anchor: 'raw_prd',
+        content_md: prdText.value,
+        origin: 'human',
+        expect_rev: prdBlockRev.value,
+      },
+    ]);
+    prdModalOpen.value = false;
+    app.notify('已保存原始 PRD 素材至 req_spec #raw_prd');
+  } catch (e: any) {
+    app.notify(e?.message || '保存失败', 'danger');
+  } finally {
+    savingPrd.value = false;
   }
 }
 
@@ -753,9 +952,67 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.merge-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all var(--motion);
+}
+.group-pill:hover {
+  background: var(--surface-2);
+  border-color: var(--rule-strong);
+  color: var(--ink);
+}
+.group-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 500;
+}
+.status-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.status-tab:hover {
+  color: var(--ink);
+}
+.status-tab.is-active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.queue-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+  transition: background var(--motion);
+}
+.queue-item:hover {
+  background: var(--surface-2);
+}
+.queue-item.is-selected {
+  background: var(--surface-0);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 </style>

@@ -1,68 +1,91 @@
 <template>
-  <header class="top-rail">
-    <div class="top-rail__left">
-      <router-link to="/clarify" class="brand">
-        <span class="brand__mark">DH</span>
+  <header
+    class="h-[var(--rail-height)] sticky top-0 z-30 flex items-center justify-between gap-3 px-4"
+    style="background: var(--surface-0); border-bottom: 1px solid var(--rule)"
+  >
+    <div class="flex items-center gap-2 min-w-0">
+      <router-link to="/" class="flex items-center gap-2 font-semibold text-[14px] pr-2 whitespace-nowrap">
+        <span
+          class="inline-flex items-center justify-center w-[23px] h-[23px] mono text-[11px] font-bold"
+          style="background: var(--accent); color: var(--accent-fg); border-radius: var(--radius-sm)"
+        >
+          DH
+        </span>
         <span>DevHub</span>
       </router-link>
 
-      <select
-        v-if="appStore.reqs.length"
-        class="rail-select mono"
-        :value="appStore.activeReqId"
-        title="切换当前需求"
-        @change="onReqChange"
-      >
-        <option v-for="r in appStore.reqs" :key="r.id" :value="r.id">
-          {{ r.key }} · {{ r.title }} [{{ stageLabel(r.current_stage) }}]
-        </option>
-      </select>
-      <router-link v-else to="/reqs" class="btn btn--sm">
-        + 新建需求
-      </router-link>
+      <span class="w-px h-4 shrink-0" style="background: var(--rule)" />
 
-      <span class="rail-sep" />
-
-      <nav class="rail-nav" aria-label="主导航">
+      <nav class="flex items-center gap-1" aria-label="全局导航">
         <router-link
-          v-for="item in navItems"
-          :key="item.to"
-          :to="item.to"
-          class="rail-nav__link"
-          active-class="is-active"
+          to="/"
+          class="dh-btn dh-btn--ghost dh-btn--sm"
+          :class="{ 'is-nav-active': route.path === '/' || route.path.startsWith('/reqs/') }"
         >
-          {{ item.label }}
+          <LayoutGrid :size="14" />
+          <span>需求与待办</span>
+        </router-link>
+        <router-link
+          to="/workspace"
+          class="dh-btn dh-btn--ghost dh-btn--sm"
+          :class="{ 'is-nav-active': route.path === '/workspace' }"
+        >
+          <GitBranch :size="14" />
+          <span>工作区与仓库</span>
+        </router-link>
+        <router-link
+          to="/tokens"
+          class="dh-btn dh-btn--ghost dh-btn--sm"
+          :class="{ 'is-nav-active': route.path === '/tokens' }"
+        >
+          <KeyRound :size="14" />
+          <span>PAT &amp; MCP</span>
         </router-link>
       </nav>
     </div>
 
-    <div class="top-rail__right">
-      <router-link to="/tokens" class="rail-nav__link" active-class="is-active">
-        PAT 令牌
-      </router-link>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <!-- A/B Visual Style Switcher -->
+      <button
+        type="button"
+        class="dh-btn dh-btn--sm"
+        :title="app.uiStyle === 'mono' ? '当前：A 极简黑白风（点击切至 B 现代协作风）' : '当前：B 现代协作风（点击切至 A 极简黑白风）'"
+        @click="app.toggleUiStyle()"
+      >
+        <Sparkles :size="13" />
+        <span>{{ app.uiStyle === 'mono' ? 'A · 极简黑白' : 'B · 现代协作' }}</span>
+      </button>
+
+      <!-- Light / Dark / System Theme Toggle -->
+      <button
+        type="button"
+        class="dh-btn dh-btn--ghost dh-btn--sm"
+        :title="`明暗外观：${schemeLabel}（点击切换）`"
+        @click="app.cycleColorScheme()"
+      >
+        <Moon v-if="app.colorScheme === 'dark'" :size="14" />
+        <Sun v-else-if="app.colorScheme === 'light'" :size="14" />
+        <Monitor v-else :size="14" />
+      </button>
+
       <a
         :href="adminUrl"
         target="_blank"
         rel="noopener"
-        class="rail-nav__link"
-        title="打开独立系统管理后台（用户/角色/权限/日志）"
+        class="dh-btn dh-btn--ghost dh-btn--sm"
+        title="打开独立系统管理后台（用户 / 角色 / 权限 / 审计日志）"
       >
-        管理后台 ↗
+        <span>管理后台</span>
+        <ExternalLink :size="12" />
       </a>
-      <button
-        type="button"
-        class="btn btn--ghost btn--sm"
-        :title="`外观：${themeText}（点击切换）`"
-        @click="appStore.cycleTheme()"
-      >
-        {{ themeIcon }}
-      </button>
-      <span class="rail-sep" />
-      <span class="muted" style="font-size: 12px">
-        {{ appStore.user?.nickname || appStore.user?.username || '用户' }}
+
+      <span class="w-px h-4 mx-0.5 shrink-0" style="background: var(--rule)" />
+
+      <span class="text-[12px] px-1" style="color: var(--ink-3)">
+        {{ app.user?.nickname || app.user?.username || '用户' }}
       </span>
-      <button type="button" class="btn btn--ghost btn--sm" @click="appStore.logout()">
-        退出
+      <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" title="退出登录" @click="app.logout()">
+        <LogOut :size="14" />
       </button>
     </div>
   </header>
@@ -70,36 +93,33 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { appStore } from '@/stores/app';
-import { STAGES } from '@/api/devhub';
+import { useRoute } from 'vue-router';
+import {
+  ExternalLink,
+  GitBranch,
+  KeyRound,
+  LayoutGrid,
+  LogOut,
+  Monitor,
+  Moon,
+  Sparkles,
+  Sun,
+} from 'lucide-vue-next';
+import { useAppStore } from '@/stores/app';
 
-const navItems = [
-  { to: '/clarify', label: '澄清工作台' },
-  { to: '/reqs', label: '需求与门禁' },
-  { to: '/artifacts', label: '产物与评审' },
-  { to: '/plan', label: '实施计划' },
-  { to: '/workitems', label: '工位看板' },
-  { to: '/workspace', label: '仓库与漂移' },
-];
+const route = useRoute();
+const app = useAppStore();
 
-const adminUrl = computed(() => {
-  const host = window.location.hostname;
-  return `${window.location.protocol}//${host}:13001`;
-});
-
-const themeIcon = computed(() =>
-  appStore.theme === 'dark' ? '☾' : appStore.theme === 'light' ? '☀' : '◐',
+const adminUrl = computed(() => `${window.location.protocol}//${window.location.hostname}:13001`);
+const schemeLabel = computed(() =>
+  app.colorScheme === 'dark' ? '深色' : app.colorScheme === 'light' ? '浅色' : '跟随系统',
 );
-const themeText = computed(() =>
-  appStore.theme === 'dark' ? '深色' : appStore.theme === 'light' ? '浅色' : '跟随系统',
-);
-
-function stageLabel(key: string) {
-  return STAGES.find((s) => s.key === key)?.label || key;
-}
-
-function onReqChange(e: Event) {
-  const val = (e.target as HTMLSelectElement).value;
-  appStore.setActiveReq(val);
-}
 </script>
+
+<style scoped>
+.is-nav-active {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+  font-weight: 600;
+}
+</style>

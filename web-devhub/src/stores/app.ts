@@ -1,93 +1,97 @@
-import { reactive } from 'vue';
+import { defineStore } from 'pinia';
 import { authApi, devhubApi, type ReqSummary, type UserInfo, type Workspace } from '@/api/devhub';
 import { clearTokens, getToken } from '@/api/client';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
+export type ColorScheme = 'system' | 'light' | 'dark';
+export type UiStyle = 'mono' | 'modern';
 
-const savedTheme = (localStorage.getItem('devhub_theme') as ThemeMode) || 'system';
-document.documentElement.setAttribute('data-color-scheme', savedTheme);
+function applyThemeAttrs(style: UiStyle, scheme: ColorScheme) {
+  document.documentElement.setAttribute('data-ui-style', style);
+  document.documentElement.setAttribute('data-color-scheme', scheme);
+}
 
-export const appStore = reactive({
-  user: null as UserInfo | null,
-  theme: savedTheme as ThemeMode,
-  workspaces: [] as Workspace[],
-  reqs: [] as ReqSummary[],
-  activeWorkspaceId: localStorage.getItem('devhub_ws_id') || '',
-  activeReqId: localStorage.getItem('devhub_req_id') || '',
-  loadingContext: false,
-  toast: '' as string,
-  toastTone: 'ok' as 'ok' | 'danger',
+const initStyle = (localStorage.getItem('devhub_ui_style') as UiStyle) || 'mono';
+const initScheme = (localStorage.getItem('devhub_theme') as ColorScheme) || 'system';
+applyThemeAttrs(initStyle, initScheme);
 
-  notify(msg: string, tone: 'ok' | 'danger' = 'ok') {
-    this.toast = msg;
-    this.toastTone = tone;
-    setTimeout(() => {
-      if (this.toast === msg) this.toast = '';
-    }, 3200);
-  },
+export const useAppStore = defineStore('app', {
+  state: () => ({
+    user: null as UserInfo | null,
+    uiStyle: initStyle as UiStyle,
+    colorScheme: initScheme as ColorScheme,
+    workspaces: [] as Workspace[],
+    reqs: [] as ReqSummary[],
+    activeWorkspaceId: localStorage.getItem('devhub_ws_id') || '',
+    loadingContext: false,
+    toast: '',
+    toastTone: 'ok' as 'ok' | 'danger',
+  }),
 
-  cycleTheme() {
-    const order: ThemeMode[] = ['system', 'light', 'dark'];
-    const next = order[(order.indexOf(this.theme) + 1) % order.length];
-    this.theme = next;
-    localStorage.setItem('devhub_theme', next);
-    document.documentElement.setAttribute('data-color-scheme', next);
-  },
+  actions: {
+    notify(msg: string, tone: 'ok' | 'danger' = 'ok') {
+      this.toast = msg;
+      this.toastTone = tone;
+      setTimeout(() => {
+        if (this.toast === msg) this.toast = '';
+      }, 3200);
+    },
 
-  setActiveWorkspace(id: string) {
-    this.activeWorkspaceId = id;
-    localStorage.setItem('devhub_ws_id', id);
-  },
+    toggleUiStyle() {
+      this.uiStyle = this.uiStyle === 'mono' ? 'modern' : 'mono';
+      localStorage.setItem('devhub_ui_style', this.uiStyle);
+      applyThemeAttrs(this.uiStyle, this.colorScheme);
+      this.notify(
+        this.uiStyle === 'mono'
+          ? '已切换为 A · spec-clarify 极简黑白风'
+          : '已切换为 B · Linear / 飞书现代协作风',
+      );
+    },
 
-  setActiveReq(id: string) {
-    this.activeReqId = id;
-    localStorage.setItem('devhub_req_id', id);
-  },
+    cycleColorScheme() {
+      const order: ColorScheme[] = ['system', 'light', 'dark'];
+      this.colorScheme = order[(order.indexOf(this.colorScheme) + 1) % order.length];
+      localStorage.setItem('devhub_theme', this.colorScheme);
+      applyThemeAttrs(this.uiStyle, this.colorScheme);
+    },
 
-  get activeReq(): ReqSummary | undefined {
-    return this.reqs.find((r) => r.id === this.activeReqId) || this.reqs[0];
-  },
+    setActiveWorkspace(id: string) {
+      this.activeWorkspaceId = id;
+      localStorage.setItem('devhub_ws_id', id);
+    },
 
-  async bootstrap() {
-    if (!getToken()) return;
-    this.loadingContext = true;
-    try {
-      const [me, wsRes, reqRes] = await Promise.all([
-        authApi.me().catch(() => null),
-        devhubApi.listWorkspaces().catch(() => ({ items: [] })),
-        devhubApi.listReqs().catch(() => ({ items: [] })),
-      ]);
-      this.user = me;
-      this.workspaces = wsRes.items || [];
-      this.reqs = reqRes.items || [];
-      if (!this.activeWorkspaceId && this.workspaces.length) {
-        this.setActiveWorkspace(this.workspaces[0].id);
+    getReqById(id: string): ReqSummary | undefined {
+      return this.reqs.find((r) => r.id === id);
+    },
+
+    async bootstrap() {
+      if (!getToken()) return;
+      this.loadingContext = true;
+      try {
+        const [me, wsRes, reqRes] = await Promise.all([
+          authApi.me().catch(() => null),
+          devhubApi.listWorkspaces().catch(() => ({ items: [] })),
+          devhubApi.listReqs().catch(() => ({ items: [] })),
+        ]);
+        this.user = me;
+        this.workspaces = wsRes.items || [];
+        this.reqs = reqRes.items || [];
+        if (!this.activeWorkspaceId && this.workspaces.length) {
+          this.setActiveWorkspace(this.workspaces[0].id);
+        }
+      } finally {
+        this.loadingContext = false;
       }
-      if (
-        (!this.activeReqId || !this.reqs.some((r) => r.id === this.activeReqId)) &&
-        this.reqs.length
-      ) {
-        this.setActiveReq(this.reqs[0].id);
-      }
-    } finally {
-      this.loadingContext = false;
-    }
-  },
+    },
 
-  async refreshReqs() {
-    const res = await devhubApi.listReqs();
-    this.reqs = res.items || [];
-    if (
-      (!this.activeReqId || !this.reqs.some((r) => r.id === this.activeReqId)) &&
-      this.reqs.length
-    ) {
-      this.setActiveReq(this.reqs[0].id);
-    }
-  },
+    async refreshReqs() {
+      const res = await devhubApi.listReqs();
+      this.reqs = res.items || [];
+    },
 
-  logout() {
-    clearTokens();
-    this.user = null;
-    window.location.href = '/login';
+    logout() {
+      clearTokens();
+      this.user = null;
+      window.location.href = '/login';
+    },
   },
 });

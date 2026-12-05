@@ -1,80 +1,72 @@
 <template>
-  <div class="page-wrap">
-    <div class="page-head">
+  <div class="max-w-[1160px] w-full mx-auto px-6 py-6 flex flex-col gap-5">
+    <div class="flex items-center justify-between flex-wrap gap-3 pb-3.5" style="border-bottom: 1px solid var(--rule)">
       <div>
-        <h1>个人访问令牌（PAT）与 MCP 接入</h1>
-        <p class="muted" style="margin: 4px 0 0; font-size: 13px">
-          用于 `devhub-cli` 或 Claude / Cursor / Antigravity 远程 `/mcp` 接入；明文令牌仅签发时展示一次。
+        <h1 class="m-0 text-[20px] font-semibold">个人访问令牌（PAT）与 MCP 接入</h1>
+        <p class="mt-1 mb-0 text-[13px]" style="color: var(--ink-3)">
+          用于 `devhub-cli` 或 Claude / Cursor / Antigravity 远程 `/mcp` 接入；明文仅签发时展示一次。
         </p>
       </div>
-      <button type="button" class="btn btn--primary" @click="createOpen = true">+ 签发新令牌</button>
+      <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">+ 签发新令牌</button>
     </div>
 
-    <div v-if="freshToken" class="alert alert--ok" style="margin-bottom: 18px">
-      <div class="row row--between" style="margin-bottom: 6px">
-        <strong>新 PAT 已签发（请立即复制，刷新后将不可再见）</strong>
-        <button type="button" class="btn btn--sm" @click="copy(freshToken)">复制令牌</button>
-      </div>
-      <pre class="code-box">{{ freshToken }}</pre>
-      <div style="margin-top: 10px">
-        <div class="section-label">MCP 客户端接入配置（直接复制到 mcp_config.json）</div>
-        <pre class="code-box">{{ mcpSnippet }}</pre>
-      </div>
-    </div>
-
-    <div class="card" style="padding: 0; overflow: hidden">
-      <table class="grid-table">
-        <thead>
-          <tr>
-            <th>令牌名称</th>
-            <th>权限范围 (scopes)</th>
-            <th style="width: 170px">创建时间</th>
-            <th style="width: 100px">状态</th>
-            <th style="width: 100px">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="!tokens.length">
-            <td colspan="5" class="empty-box">暂无个人访问令牌。</td>
-          </tr>
-          <tr v-for="t in tokens" :key="t.id">
-            <td style="font-weight: 500">{{ t.name }} <span class="mono muted">({{ t.id }})</span></td>
-            <td>
-              <div class="row row--wrap" style="gap: 4px">
-                <span v-for="s in t.scopes" :key="s" class="tag mono">{{ s }}</span>
-              </div>
-            </td>
-            <td class="mono muted" style="font-size: 12px">{{ (t.created_at || '').slice(0, 19).replace('T', ' ') }}</td>
-            <td>
-              <span class="tag" :class="t.revoked_at ? 'tag--sev-blocking' : 'tag--applied'">
-                {{ t.revoked_at ? '已吊销' : '有效' }}
-              </span>
-            </td>
-            <td>
-              <button v-if="!t.revoked_at" type="button" class="btn btn--sm btn--danger" @click="revoke(t.id)">
-                吊销
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Create Token Modal -->
-    <div v-if="createOpen" class="modal-backdrop" @click.self="createOpen = false">
-      <div class="modal-box">
-        <div class="modal-head">
-          <h3>签发个人访问令牌</h3>
-          <button type="button" class="btn btn--ghost btn--sm" @click="createOpen = false">×</button>
+    <div v-if="freshToken" class="dh-alert dh-alert--ok flex flex-col gap-2.5">
+      <div class="flex items-center justify-between">
+        <strong>新 PAT 已签发（请立即复制，刷新后不可再见）</strong>
+        <div class="flex gap-1.5">
+          <button type="button" class="dh-btn dh-btn--sm" @click="copy(freshToken)">复制令牌</button>
+          <button type="button" class="dh-btn dh-btn--sm" @click="copy(mcpSnippet)">复制 MCP 配置</button>
         </div>
-        <div class="field">
-          <label>令牌名称</label>
-          <input v-model="tokenName" class="input" placeholder="如：cursor-mcp-local" />
+      </div>
+      <pre class="mono text-[12px] p-2.5 m-0 rounded" style="background: var(--surface-0); border: 1px solid var(--rule)">{{ freshToken }}</pre>
+      <pre class="mono text-[12px] p-2.5 m-0 rounded" style="background: var(--surface-0); border: 1px solid var(--rule)">{{ mcpSnippet }}</pre>
+    </div>
+
+    <div class="dh-card flex flex-col gap-2.5">
+      <span class="text-[12px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
+        我的令牌 ({{ tokens.length }})
+      </span>
+      <div v-if="!tokens.length" class="text-[13px]" style="color: var(--ink-3)">暂无个人访问令牌。</div>
+      <div
+        v-for="t in tokens"
+        :key="t.id"
+        class="p-3 border flex items-center justify-between flex-wrap gap-2"
+        style="border-color: var(--rule); border-radius: var(--radius)"
+      >
+        <div>
+          <div class="font-medium text-[14px]">
+            {{ t.name }} <span class="mono text-[11px]" style="color: var(--ink-3)">({{ t.id }})</span>
+          </div>
+          <div class="flex items-center flex-wrap gap-1 mt-1">
+            <span v-for="s in t.scopes" :key="s" class="dh-tag mono">{{ s }}</span>
+            <span class="mono text-[11px] ml-2" style="color: var(--ink-4)">
+              {{ (t.created_at || '').slice(0, 19).replace('T', ' ') }}
+            </span>
+          </div>
         </div>
-        <div class="field">
-          <label>权限范围（最终取 令牌 scopes ∩ 账号角色 ∩ actor_kind 限制）</label>
-          <div class="row row--wrap" style="gap: 10px; margin-top: 4px">
-            <label v-for="sc in allScopes" :key="sc" class="row" style="gap: 5px; cursor: pointer">
+        <div class="flex items-center gap-2">
+          <span class="dh-tag" :class="t.revoked_at ? 'dh-tag--blocking' : 'dh-tag--applied'">
+            {{ t.revoked_at ? '已吊销' : '有效' }}
+          </span>
+          <button v-if="!t.revoked_at" type="button" class="dh-btn dh-btn--sm dh-btn--danger" @click="revoke(t.id)">
+            吊销
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <UiDialog :open="createOpen" title="签发个人访问令牌" @update:open="createOpen = $event">
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">令牌名称</label>
+          <input v-model="tokenName" class="dh-input" placeholder="如：cursor-mcp-local" />
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">
+            权限范围（最终生效 = scopes ∩ 账号角色 ∩ actor_kind 限制）
+          </label>
+          <div class="flex flex-wrap gap-3">
+            <label v-for="sc in allScopes" :key="sc" class="flex items-center gap-1.5 text-[13px] cursor-pointer">
               <input
                 type="checkbox"
                 :checked="selectedScopes.includes(sc)"
@@ -85,20 +77,22 @@
             </label>
           </div>
         </div>
-        <div class="row" style="justify-content: flex-end">
-          <button type="button" class="btn" @click="createOpen = false">取消</button>
-          <button type="button" class="btn btn--primary" @click="createToken">签发</button>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="createOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--primary" @click="createToken">签发</button>
         </div>
       </div>
-    </div>
+    </UiDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { devhubApi, type PATRecord } from '@/api/devhub';
-import { appStore } from '@/stores/app';
+import { useAppStore } from '@/stores/app';
+import UiDialog from '@/components/ui/UiDialog.vue';
 
+const app = useAppStore();
 const tokens = ref<PATRecord[]>([]);
 const createOpen = ref(false);
 const tokenName = ref('');
@@ -145,26 +139,26 @@ async function createToken() {
     freshToken.value = res.token;
     createOpen.value = false;
     tokenName.value = '';
-    appStore.notify('PAT 签发成功');
+    app.notify('PAT 签发成功');
     await load();
   } catch (e: any) {
-    appStore.notify(e?.message || '签发失败', 'danger');
+    app.notify(e?.message || '签发失败', 'danger');
   }
 }
 
 async function revoke(id: string) {
   try {
     await devhubApi.revokeToken(id);
-    appStore.notify('令牌已吊销');
+    app.notify('令牌已吊销');
     await load();
   } catch (e: any) {
-    appStore.notify(e?.message || '吊销失败', 'danger');
+    app.notify(e?.message || '吊销失败', 'danger');
   }
 }
 
 function copy(text: string) {
   navigator.clipboard?.writeText(text);
-  appStore.notify('已复制到剪贴板');
+  app.notify('已复制到剪贴板');
 }
 
 onMounted(load);
