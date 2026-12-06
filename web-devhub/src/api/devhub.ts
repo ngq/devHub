@@ -234,9 +234,31 @@ export const devhubApi = {
     probe_mode?: string;
   }) => http.post<Repo>('/devhub/repos', payload),
   syncRepo: (repoId: string) => http.post<Repo>(`/devhub/repos/${repoId}/sync`),
+  updateRepo: (
+    repoId: string,
+    payload: { name?: string; remote_url?: string; local_path?: string; auth_token?: string; default_branch?: string },
+  ) => http.post<Repo>(`/devhub/repos/${repoId}/update`, payload),
+  deleteRepo: (repoId: string) => http.post<{ deleted: boolean }>(`/devhub/repos/${repoId}/delete`),
   listRepoRefs: (repoId: string) => http.get<{ items: GitRef[] }>(`/devhub/repos/${repoId}/refs`),
+  readRepoFile: (repoId: string, params: { ref?: string; path: string; start?: number; end?: number }) =>
+    http.get<{
+      repo_name: string;
+      ref: string;
+      path: string;
+      start_line: number;
+      end_line: number;
+      total_lines: number;
+      content: string;
+    }>(`/devhub/repos/${repoId}/file`, params),
   getLLMConfig: () => http.get<LLMConfig>('/devhub/llm-config'),
   saveLLMConfig: (payload: LLMConfig) => http.post<LLMConfig>('/devhub/llm-config', payload),
+  updateReq: (reqId: string, title: string) => http.post<ReqSummary>(`/devhub/reqs/${reqId}/update`, { title }),
+  deleteReq: (reqId: string) => http.post<{ deleted: boolean }>(`/devhub/reqs/${reqId}/delete`),
+  applyClarifications: (reqId: string, use_ai = false) =>
+    http.post<{ ok: boolean; artifact_id: string; anchor: string; applied_count: number; used_ai: boolean }>(
+      `/devhub/reqs/${reqId}/apply-clarifications`,
+      { use_ai },
+    ),
   updateReqTarget: (reqId: string, target_repo_id: string, target_branch: string) =>
     http.post<ReqSummary>(`/devhub/reqs/${reqId}/target`, { target_repo_id, target_branch }),
   runAIAudit: (reqId: string, payload?: { repo_id?: string; branch?: string; max_turns?: number }) =>

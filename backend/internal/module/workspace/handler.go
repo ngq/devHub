@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/google/wire"
 	"github.com/ngq/admin-platform/internal/model"
@@ -119,6 +120,51 @@ func (h *Handler) ListRepoTree(ctx gorp.Context) {
 		return
 	}
 	httpx.Success(ctx, map[string]any{"items": files})
+}
+
+func (h *Handler) ReadRepoFile(ctx gorp.Context) {
+	startLine, _ := strconv.Atoi(ctx.Query("start"))
+	endLine, _ := strconv.Atoi(ctx.Query("end"))
+	res, err := h.svc.ReadRepoFileSlice(ctx.Context(), ctx.Param("id"), ctx.Query("ref"), ctx.Query("path"), startLine, endLine)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) UpdateRepo(ctx gorp.Context) {
+	var req struct {
+		Name          string `json:"name"`
+		LocalPath     string `json:"local_path"`
+		RemoteURL     string `json:"remote_url"`
+		AuthToken     string `json:"auth_token"`
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, errors.BadRequest("请求参数错误"))
+		return
+	}
+	repo, err := h.svc.UpdateRepo(ctx.Context(), ctx.Param("id"), &model.Repo{
+		Name:          req.Name,
+		LocalPath:     req.LocalPath,
+		RemoteURL:     req.RemoteURL,
+		AuthToken:     req.AuthToken,
+		DefaultBranch: req.DefaultBranch,
+	})
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, repo)
+}
+
+func (h *Handler) DeleteRepo(ctx gorp.Context) {
+	if err := h.svc.DeleteRepo(ctx.Context(), ctx.Param("id")); err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"deleted": true})
 }
 
 func (h *Handler) GetLLMConfig(ctx gorp.Context) {

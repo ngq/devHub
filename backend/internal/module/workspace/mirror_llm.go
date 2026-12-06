@@ -177,3 +177,89 @@ func (s *Service) GetLLMConfig(ctx context.Context) (*model.LLMConfig, error) {
 func (s *Service) SaveLLMConfig(ctx context.Context, in *model.LLMConfig) (*model.LLMConfig, error) {
 	return s.store.SaveLLMConfig(ctx, in)
 }
+
+// UpdateRepo 更新仓库名称、远程地址、私有 Token（留空保持原值）与默认分支。
+func (s *Service) UpdateRepo(ctx context.Context, repoID string, in *model.Repo) (*model.Repo, error) {
+	existing, err := s.store.GetRepo(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	updates := map[string]any{}
+	if strings.TrimSpace(in.Name) != "" {
+		updates["name"] = strings.TrimSpace(in.Name)
+	}
+	if strings.TrimSpace(in.RemoteURL) != "" {
+		updates["remote_url"] = strings.TrimSpace(in.RemoteURL)
+	}
+	if strings.TrimSpace(in.LocalPath) != "" {
+		updates["local_path"] = strings.TrimSpace(in.LocalPath)
+	}
+	if strings.TrimSpace(in.DefaultBranch) != "" {
+		updates["default_branch"] = strings.TrimSpace(in.DefaultBranch)
+	}
+	if strings.TrimSpace(in.AuthToken) != "" {
+		updates["auth_token"] = strings.TrimSpace(in.AuthToken)
+	}
+	if len(updates) > 0 {
+		if err := s.store.data.DB(ctx).Model(&model.Repo{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
+			return nil, errors.InternalError(fmt.Sprintf("更新仓库失败: %v", err))
+		}
+	}
+	updated, err := s.store.GetRepo(ctx, existing.ID)
+	if err != nil {
+		return nil, err
+	}
+	updated.HasAuthToken = strings.TrimSpace(updated.AuthToken) != ""
+	return updated, nil
+}
+
+// DeleteRepo 删除仓库登记记录（不删除宿主机已有本地源码目录）。
+func (s *Service) DeleteRepo(ctx context.Context, repoID string) error {
+	if err := s.store.data.DB(ctx).Where("id = ?", repoID).Delete(&model.Repo{}).Error; err != nil {
+		return errors.InternalError(fmt.Sprintf("删除仓库失败: %v", err))
+	}
+	return nil
+}
+
+// ReadRepoFileSlice 只读读取指定分支某个文件的指定行区间（供 Web 澄清工作台源码预览）。
+func (s *Service) ReadRepoFileSlice(ctx context.Context, repoID, ref, filePath string, startLine, endLine int) (map[string]any, error) {
+	repo, err := s.store.GetRepo(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(ref) == "" {
+		ref = repo.DefaultBranch
+	}
+	if strings.TrimSpace(ref) == "" {
+		ref = "HEAD"
+	}
+	raw, err := gitprobe.NewProber(repo.LocalPath).ReadFile(ctx, ref, filePath)
+	if err != nil {
+		return nil, errors.BadRequest(fmt.Sprintf("读取源码失败: %v", err))
+	}
+	lines := strings.Split(string(raw), "\n")
+	total := len(lines)
+	if startLine <= 0 {
+		startLine = 1
+	}
+	if endLine <= 0 || endLine < startLine {
+		endLine = startLine + 60
+	}
+	if startLine > total {
+		startLine = total
+	}
+	if endLine > total {
+		endLine = total
+	}
+	snippet := strings.Join(lines[startLine-1:endLine], "\n")
+	return map[string]any{
+		"repo_id":     repo.ID,
+		"repo_name":   repo.Name,
+		"ref":         ref,
+		"path":        filePath,
+		"start_line":  startLine,
+		"end_line":    endLine,
+		"total_lines": total,
+		"content":     snippet,
+	}, nil
+}

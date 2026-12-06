@@ -72,6 +72,7 @@
           </div>
 
           <div class="flex items-center gap-1.5">
+            <button type="button" class="dh-btn dh-btn--sm" @click="openEditRepo(r)">编辑</button>
             <button type="button" class="dh-btn dh-btn--sm" @click="toggleRefs(r.id)">
               <GitBranch :size="13" />
               <span>{{ expandedRefs[r.id] ? '收起分支' : '查看分支' }}</span>
@@ -85,6 +86,7 @@
               <RefreshCw :size="13" :class="{ 'animate-spin': syncingId === r.id }" />
               <span>{{ syncingId === r.id ? '同步中…' : '拉取同步' }}</span>
             </button>
+            <button type="button" class="dh-btn dh-btn--sm dh-btn--danger" @click="removeRepo(r)">删除</button>
           </div>
         </div>
 
@@ -171,6 +173,31 @@
         </div>
       </div>
     </UiDialog>
+    <!-- Edit Repo Dialog -->
+    <UiDialog :open="editRepoOpen" title="编辑仓库配置（可更换私有 Token）" @update:open="editRepoOpen = $event">
+      <div class="flex flex-col gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">仓库名称</label>
+          <input v-model="editForm.name" class="dh-input" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">远程 HTTPS 地址</label>
+          <input v-model="editForm.remote_url" class="dh-input mono" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">新只读 Access Token（留空保持原 Token 不变）</label>
+          <input v-model="editForm.auth_token" class="dh-input mono" type="password" placeholder="留空则不修改" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">默认分支</label>
+          <input v-model="editForm.default_branch" class="dh-input mono" />
+        </div>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="editRepoOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--primary" @click="saveEditRepo">保存修改</button>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
@@ -199,6 +226,44 @@ const repoForm = reactive({
   local_path: '',
   default_branch: 'main',
 });
+const editRepoOpen = ref(false);
+const editForm = reactive({ id: '', name: '', remote_url: '', auth_token: '', default_branch: '' });
+
+function openEditRepo(r: Repo) {
+  editForm.id = r.id;
+  editForm.name = r.name;
+  editForm.remote_url = r.remote_url || '';
+  editForm.auth_token = '';
+  editForm.default_branch = r.default_branch || 'main';
+  editRepoOpen.value = true;
+}
+
+async function saveEditRepo() {
+  try {
+    await devhubApi.updateRepo(editForm.id, {
+      name: editForm.name,
+      remote_url: editForm.remote_url,
+      auth_token: editForm.auth_token,
+      default_branch: editForm.default_branch,
+    });
+    editRepoOpen.value = false;
+    app.notify('仓库配置已更新');
+    await loadRepos();
+  } catch (e: any) {
+    app.notify(e?.message || '更新失败', 'danger');
+  }
+}
+
+async function removeRepo(r: Repo) {
+  if (!window.confirm(`确认移除仓库「${r.name}」的登记记录？`)) return;
+  try {
+    await devhubApi.deleteRepo(r.id);
+    app.notify(`已移除仓库 ${r.name}`);
+    await loadRepos();
+  } catch (e: any) {
+    app.notify(e?.message || '删除失败', 'danger');
+  }
+}
 
 async function loadRepos() {
   const res = await devhubApi.listRepos(app.activeWorkspaceId || undefined);

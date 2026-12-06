@@ -66,6 +66,47 @@ func (h *Handler) GetReq(ctx gorp.Context) {
 	httpx.Success(ctx, r)
 }
 
+func (h *Handler) UpdateReq(ctx gorp.Context) {
+	var req struct {
+		Title string `json:"title" binding:"required"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	r, err := h.svc.UpdateReq(ctx.Context(), ctx.Param("id"), req.Title)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, r)
+}
+
+func (h *Handler) DeleteReq(ctx gorp.Context) {
+	if err := h.svc.DeleteReq(ctx.Context(), ctx.Param("id")); err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"deleted": true})
+}
+
+func (h *Handler) ApplyClarifications(ctx gorp.Context) {
+	var req struct {
+		UseAI bool `json:"use_ai"`
+	}
+	_ = ctx.Bind(&req)
+	actorID := "pm"
+	if v, ok := ctx.Get("username"); ok {
+		actorID = fmt.Sprint(v)
+	}
+	res, err := h.svc.ApplyClarificationsToSpec(ctx.Context(), ctx.Param("id"), actorID, req.UseAI)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
 func (h *Handler) UpdateReqTarget(ctx gorp.Context) {
 	var req struct {
 		TargetRepoID string `json:"target_repo_id"`

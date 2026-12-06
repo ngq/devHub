@@ -184,11 +184,11 @@
               <span class="dh-tag__dot" />澄清清空
             </span>
           </div>
-          <div class="flex items-center gap-1.5" @click.stop>
+          <div class="flex items-center gap-1" @click.stop>
             <router-link :to="`/reqs/${r.id}/clarify`" class="dh-btn dh-btn--ghost dh-btn--sm">澄清</router-link>
-            <router-link :to="`/reqs/${r.id}/artifacts`" class="dh-btn dh-btn--ghost dh-btn--sm">产物</router-link>
-            <router-link :to="`/reqs/${r.id}/plan`" class="dh-btn dh-btn--ghost dh-btn--sm">计划</router-link>
-            <router-link :to="`/reqs/${r.id}/workitems`" class="dh-btn dh-btn--ghost dh-btn--sm">看板</router-link>
+            <router-link :to="`/reqs/${r.id}/artifacts`" class="dh-btn dh-btn--ghost dh-btn--sm">规格</router-link>
+            <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="renameReq(r)">改名</button>
+            <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm dh-btn--danger" @click="removeReq(r)">删除</button>
           </div>
         </div>
       </div>
@@ -295,6 +295,29 @@ function stageIdx(key: string) {
 
 function stageLabel(key: string) {
   return STAGES.find((s) => s.key === key)?.label || key;
+}
+
+async function renameReq(r: { id: string; title: string }) {
+  const next = window.prompt('修改需求标题：', r.title);
+  if (!next || !next.trim() || next.trim() === r.title) return;
+  try {
+    await devhubApi.updateReq(r.id, next.trim());
+    app.notify('需求标题已更新');
+    await app.refreshReqs();
+  } catch (e: any) {
+    app.notify(e?.message || '更新失败', 'danger');
+  }
+}
+
+async function removeReq(r: { id: string; key: string; title: string }) {
+  if (!window.confirm(`确认删除需求「${r.key} · ${r.title}」及其关联澄清与产物？此操作不可恢复。`)) return;
+  try {
+    await devhubApi.deleteReq(r.id);
+    app.notify(`已删除需求 ${r.key}`);
+    await app.refreshReqs();
+  } catch (e: any) {
+    app.notify(e?.message || '删除失败', 'danger');
+  }
 }
 
 async function handleCreate() {

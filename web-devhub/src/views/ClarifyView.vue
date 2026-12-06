@@ -48,7 +48,17 @@
           <Sparkles :size="13" />
           <span>假设 ({{ unverifiedAssumptions }})</span>
         </button>
-        <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="openCreateModal">
+        <button
+          v-if="unappliedClarifiedCount > 0"
+          type="button"
+          class="dh-btn dh-btn--primary dh-btn--sm"
+          title="将所有已澄清结论一键合入 req_spec 基线并移交开发"
+          @click="handoffOpen = true"
+        >
+          <CheckCheck :size="13" />
+          <span>合入规格移交开发 ({{ unappliedClarifiedCount }})</span>
+        </button>
+        <button type="button" class="dh-btn dh-btn--sm" @click="openCreateModal">
           <Plus :size="13" />
           <span>新建澄清</span>
         </button>
@@ -290,20 +300,31 @@
                 v-if="selectedEntry.source_ref"
                 type="button"
                 class="dh-btn dh-btn--ghost dh-btn--sm mono text-[11px]"
-                @click="showRefPreview = !showRefPreview"
+                @click="toggleRefPreview"
               >
                 <FileCode2 :size="13" />
                 <span>引用：{{ selectedEntry.source_ref }}</span>
               </button>
             </div>
 
-            <div v-if="showRefPreview && selectedEntry.source_ref" class="dh-alert text-[12px]">
-              <div class="flex items-center justify-between mb-1">
-                <strong class="mono">{{ selectedEntry.source_ref }}</strong>
+            <div v-if="showRefPreview && selectedEntry.source_ref" class="dh-alert text-[12px] flex flex-col gap-2">
+              <div class="flex items-center justify-between">
+                <strong class="mono">
+                  {{ selectedEntry.source_ref }}
+                  <span v-if="refSnippet" class="font-normal opacity-75">
+                    ({{ refSnippet.repo_name }} @ {{ refSnippet.ref }} · L{{ refSnippet.start_line }}-L{{ refSnippet.end_line }})
+                  </span>
+                </strong>
                 <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="showRefPreview = false">收起</button>
               </div>
-              <p class="m-0" style="color: var(--ink-2)">
-                可点击顶部「PRD 素材」对照原始需求文档，或在 IDE 中通过 MCP 工具 `code_read` / `code_symbol` 读取精确行号上下文。
+              <div v-if="loadingRef" style="color: var(--ink-3)">正在从目标分支读取源码…</div>
+              <pre
+                v-else-if="refSnippet"
+                class="mono text-[11.5px] p-2.5 m-0 rounded overflow-x-auto max-h-[260px]"
+                style="background: var(--surface-code); border: 1px solid var(--rule); line-height: 1.55"
+              >{{ refSnippet.content }}</pre>
+              <p v-else class="m-0" style="color: var(--ink-2)">
+                {{ refError || '请先在「需求文档 (PRD)」顶部绑定代码仓库与分支，即可直接在此预览目标源码。' }}
               </p>
             </div>
 
@@ -528,12 +549,31 @@
         </div>
       </div>
     </UiDialog>
+    <!-- One-Click Handoff to Dev Dialog -->
+    <UiDialog :open="handoffOpen" title="合入需求规格基线并移交开发" @update:open="handoffOpen = $event">
+      <div class="flex flex-col gap-3.5">
+        <p class="m-0 text-[13px]" style="color: var(--ink-2)">
+          将把当前 <strong class="mono">{{ unappliedClarifiedCount }}</strong> 条「已澄清且未落地」的拍板结论自动合入
+          <span class="mono">req_spec</span> 规格文档，并自动标记为 <span class="dh-tag dh-tag--applied">已落地</span>，方便开发直接拿走执行。
+        </p>
+        <label class="flex items-center gap-2 text-[13px] cursor-pointer">
+          <input v-model="handoffUseAI" type="checkbox" />
+          <span>同时使用已配置大模型，将原始 PRD 与澄清结论融合为完整版最终规格（未配 Key 时自动降级为结构化汇总）</span>
+        </label>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="handoffOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--primary" :disabled="handingOff" @click="runHandoff">
+            {{ handingOff ? '正在合入规格…' : '确认合入并查看最终规格' }}
+          </button>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { diffLines } from 'diff';
 import {
   Check,
@@ -553,6 +593,7 @@ import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
 
 const route = useRoute();
+const router = useRouter();
 const app = useAppStore();
 const reqId = computed(() => String(route.params.reqId || ''));
 
@@ -563,6 +604,12 @@ const loadingEntries = ref(false);
 const selectedEntry = ref<EntryState | null>(null);
 const showAssumptions = ref(false);
 const showRefPreview = ref(false);
+const loadingRef = ref(false);
+const refSnippet = ref<any>(null);
+const refError = ref('');
+const handoffOpen = ref(false);
+const handoffUseAI = ref(false);
+const handingOff = ref(false);
 const batchSelectedIds = ref<string[]>([]);
 
 const selectedGroup = ref('');
@@ -633,6 +680,9 @@ const groups = computed(() => {
 });
 
 const clarifiedCount = computed(() => entries.value.filter((e) => e.state === 'clarified').length);
+const unappliedClarifiedCount = computed(
+  () => entries.value.filter((e) => e.state === 'clarified' && !e.applied).length,
+);
 const awaitingCount = computed(() => entries.value.filter((e) => e.awaiting_reply).length);
 const progressPercent = computed(() =>
   entries.value.length ? Math.round((clarifiedCount.value / entries.value.length) * 100) : 0,
@@ -788,11 +838,61 @@ async function selectEntry(item: EntryState) {
   selectedEntry.value = item;
   conflictData.value = null;
   showRefPreview.value = false;
+  refSnippet.value = null;
+  refError.value = '';
   try {
     const res = await devhubApi.listResolutions(item.entry_id);
     resolutions.value = res.items || [];
   } catch {
     resolutions.value = [];
+  }
+}
+
+async function toggleRefPreview() {
+  showRefPreview.value = !showRefPreview.value;
+  if (!showRefPreview.value || !selectedEntry.value?.source_ref) return;
+  const reqObj = app.getReqById(reqId.value);
+  const repoId = reqObj?.target_repo_id;
+  if (!repoId) {
+    refError.value = '当前需求尚未绑定代码仓库，请先在「需求文档 (PRD)」顶部选择仓库和分支。';
+    return;
+  }
+  const rawRef = selectedEntry.value.source_ref.trim();
+  const m = rawRef.match(/^([^:#]+)(?:[:#]L?(\d+)(?:-L?(\d+))?)?/);
+  if (!m) return;
+  const path = m[1];
+  const start = m[2] ? Math.max(1, Number(m[2]) - 5) : 1;
+  const end = m[3] ? Number(m[3]) + 10 : start + 45;
+  loadingRef.value = true;
+  refError.value = '';
+  try {
+    refSnippet.value = await devhubApi.readRepoFile(repoId, {
+      ref: reqObj?.target_branch || undefined,
+      path,
+      start,
+      end,
+    });
+  } catch (e: any) {
+    refSnippet.value = null;
+    refError.value = e?.message || '读取源码片段失败';
+  } finally {
+    loadingRef.value = false;
+  }
+}
+
+async function runHandoff() {
+  if (!reqId.value) return;
+  handingOff.value = true;
+  try {
+    const res = await devhubApi.applyClarifications(reqId.value, handoffUseAI.value);
+    handoffOpen.value = false;
+    app.notify(`已合入 ${res.applied_count} 条澄清结论至 req_spec #${res.anchor}`);
+    await Promise.all([loadData(), app.refreshReqs()]);
+    router.push(`/reqs/${reqId.value}/artifacts`);
+  } catch (e: any) {
+    app.notify(e?.message || '合入规格失败', 'danger');
+  } finally {
+    handingOff.value = false;
   }
 }
 
