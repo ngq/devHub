@@ -33,6 +33,8 @@ func (r *ArtifactRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.POST("/devhub/reqs/:id/context-pack", r.h.MaterializeContextPack)
 	adminAuth.GET("/devhub/reqs/:id/impl-tasks", r.h.ListImplTasks)
 	adminAuth.POST("/devhub/reqs/:id/impl-tasks", r.h.UpsertImplTasks)
+	adminAuth.POST("/devhub/reqs/:id/impl-tasks/sync-workitems", r.h.SyncImplTasksToWorkItems)
+	adminAuth.POST("/devhub/reqs/:id/ai-plan/stream", r.h.RunAIPlanStream)
 	adminAuth.GET("/devhub/reqs/:id/coverage", r.h.ListACCoverage)
 	adminAuth.GET("/devhub/workitems", r.h.ListWorkItems)
 	adminAuth.POST("/devhub/workitems/action", r.h.WorkItemAction)

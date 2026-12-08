@@ -202,6 +202,8 @@ func TestRouteRegistry_NoDuplicateRoutesAndExactSnapshot(t *testing.T) {
 		"POST /api/v1/devhub/reqs/:id/context-pack",
 		"GET /api/v1/devhub/reqs/:id/impl-tasks",
 		"POST /api/v1/devhub/reqs/:id/impl-tasks",
+		"POST /api/v1/devhub/reqs/:id/impl-tasks/sync-workitems",
+		"POST /api/v1/devhub/reqs/:id/ai-plan/stream",
 		"GET /api/v1/devhub/reqs/:id/coverage",
 		"GET /api/v1/devhub/workitems",
 		"POST /api/v1/devhub/workitems/action",

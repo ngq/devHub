@@ -333,6 +333,10 @@ export const devhubApi = {
     ),
   upsertImplTasks: (reqId: string, tasks: ImplTaskItem[]) =>
     http.post(`/devhub/reqs/${reqId}/impl-tasks`, { tasks }),
+  syncImplTasksToWorkItems: (reqId: string) =>
+    http.post<{ ok: boolean; total_tasks: number; created_count: number; skipped_count: number }>(
+      `/devhub/reqs/${reqId}/impl-tasks/sync-workitems`,
+    ),
   listChangeRequests: (reqId: string) =>
     http.get<{ items: ChangeRequestItem[] }>(`/devhub/reqs/${reqId}/change-requests`),
   createChangeRequest: (reqId: string, reason: string) =>

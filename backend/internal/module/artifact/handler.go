@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -270,6 +271,44 @@ func (h *Handler) ListImplTasks(ctx gorp.Context) {
 		return
 	}
 	httpx.Success(ctx, map[string]any{"tasks": tasks, "uncovered_change_points": uncovered})
+}
+
+func (h *Handler) SyncImplTasksToWorkItems(ctx gorp.Context) {
+	actorID := "dev"
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		actorID = fmt.Sprintf("u:%d", claims.SubjectID)
+	}
+	res, err := h.svc.SyncImplTasksToWorkItems(ctx.Context(), ctx.Param("id"), actorID)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) RunAIPlanStream(ctx gorp.Context) {
+	reqID := ctx.Param("id")
+	ctx.SetHeader("Cache-Control", "no-cache")
+	ctx.SetHeader("Connection", "keep-alive")
+	ctx.SetHeader("X-Accel-Buffering", "no")
+
+	_ = ctx.Stream("text/event-stream; charset=utf-8", func(w gorp.StreamWriter) error {
+		send := func(ev PlanProgressEvent) {
+			b, err := json.Marshal(ev)
+			if err != nil {
+				return
+			}
+			_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
+			_ = w.Flush()
+		}
+		res, err := h.svc.RunAIPlanStream(ctx.Context(), reqID, send)
+		if err != nil {
+			send(PlanProgressEvent{Stage: "error", Message: err.Error()})
+			return nil
+		}
+		send(PlanProgressEvent{Stage: "done", Message: "垂直切片计划已生成并落库", Result: res})
+		return nil
+	})
 }
 
 func (h *Handler) CreateChangeRequest(ctx gorp.Context) {
