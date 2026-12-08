@@ -36,7 +36,7 @@ PGPASSWORD=123456 psql -h 192.168.3.38 -U postgres -d postgres -c "CREATE DATABA
 DATABASE_DSN=postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disable&TimeZone=Asia/Shanghai
 ```
 
-> 说明：默认 [`docker-compose.yml`](docker-compose.yml) 中后端容器使用 `network_mode: host` 并监听 `:18080`，可直接以宿主机 IP 访问原生 PostgreSQL；前端 Nginx 监听宿主机 `:13000` 并自动代理 `/api/` 与 `/mcp`。
+> 说明：默认 [`docker-compose.yml`](docker-compose.yml) 中后端容器使用 `network_mode: host` 并监听 `:19080`，可直接以宿主机 IP 访问原生 PostgreSQL；前端 Nginx 监听宿主机 `:13000` 并自动代理 `/api/` 与 `/mcp`。
 
 ### 3. 构建并启动
 
@@ -53,7 +53,7 @@ docker compose up -d --build
 |---|---|---|
 | **DevHub 研发协同工作台（独立 Web）** | `http://127.0.0.1:13000` | 独立 Vue 3 极简协同工作台（澄清分栏 / 产物评审 / 计划切片 / 工位 / 漂移 / PAT） |
 | **系统后台管理（Vben Admin）** | `http://127.0.0.1:13001` | 独立管理后台（用户 / 角色 / 菜单 / 系统参数 / 审计日志） |
-| **后端健康检查** | `http://127.0.0.1:18080/healthz` | 返回 `status: healthy` |
+| **后端健康检查** | `http://127.0.0.1:19080/healthz` | 返回 `status: healthy` |
 | **MCP 端点** | `http://127.0.0.1:13000/mcp` | Streamable HTTP JSON-RPC 2.0（需 PAT） |
 | **默认管理员** | `admin` / `admin123` | 首次登录后建议及时修改密码 |
 
@@ -80,7 +80,7 @@ export DATABASE_DSN="postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmod
 go build ./...
 go test -count=1 ./...
 
-# 启动后端服务（监听 config/app.yaml 中配置的 :18080）
+# 启动后端服务（监听 config/app.yaml 中配置的 :19080）
 go run ./cmd/app
 ```
 

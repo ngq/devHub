@@ -14,11 +14,11 @@ export default defineConfig({
     port: 13000,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:18080',
+        target: 'http://127.0.0.1:19080',
         changeOrigin: true,
       },
       '/mcp': {
-        target: 'http://127.0.0.1:18080',
+        target: 'http://127.0.0.1:19080',
         changeOrigin: true,
       },
     },
