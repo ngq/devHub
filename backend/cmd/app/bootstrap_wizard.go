@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -100,15 +101,32 @@ func probeDatabaseReadiness(projectRoot string) readinessProbeResult {
 	}
 	defer db.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		return readinessProbeResult{
-			needsSetup: true,
-			driver:     driver,
-			dsn:        resolvedDSN,
-			reason:     fmt.Sprintf("当前配置的数据库不可用（%v），请检查连接参数或初始化数据库", err),
+	waitSecs := 0
+	if rawWait := strings.TrimSpace(os.Getenv("DEVHUB_DB_WAIT_SECONDS")); rawWait != "" {
+		if n, parseErr := strconv.Atoi(rawWait); parseErr == nil && n > 0 {
+			waitSecs = n
 		}
+	}
+
+	deadline := time.Now().Add(time.Duration(waitSecs) * time.Second)
+	var pingErr error
+	for attempt := 1; ; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		pingErr = db.PingContext(ctx)
+		cancel()
+		if pingErr == nil {
+			break
+		}
+		if waitSecs <= 0 || time.Now().After(deadline) {
+			return readinessProbeResult{
+				needsSetup: true,
+				driver:     driver,
+				dsn:        resolvedDSN,
+				reason:     fmt.Sprintf("当前配置的数据库不可用（%v），请检查连接参数或初始化数据库", pingErr),
+			}
+		}
+		fmt.Fprintf(os.Stdout, "[startup] waiting for %s database (attempt %d): %v\n", driver, attempt, pingErr)
+		time.Sleep(2 * time.Second)
 	}
 
 	return readinessProbeResult{

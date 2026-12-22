@@ -15,6 +15,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-devhub-change-me-jwt-secret-32chars}
       SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-devhub-change-me-service-secret-32chars}
       DEVHUB_MIRROR_DIR: /var/lib/devhub/repos
+      DEVHUB_DB_WAIT_SECONDS: "45"
       TZ: Asia/Shanghai
     volumes:
       - ${DEVHUB_REPOS_DIR:-./.git}:/srv/repos/devhub:ro
