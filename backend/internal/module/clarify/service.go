@@ -8,6 +8,7 @@ import (
 
 	"github.com/ngq/admin-platform/internal/model"
 	"github.com/ngq/admin-platform/internal/pkg/errors"
+	"github.com/ngq/admin-platform/internal/pkg/qualitylint"
 )
 
 // ConflictDetail 用于 409 并发冲突时返回最新版数据，支撑前端保留草稿与并排合并。
@@ -58,9 +59,10 @@ type BatchUpsertInput struct {
 }
 
 type BatchUpsertResult struct {
-	OKCount     int               `json:"ok_count"`
-	FailedCount int               `json:"failed_count"`
-	Results     []BatchItemResult `json:"results"`
+	OKCount         int                   `json:"ok_count"`
+	FailedCount     int                   `json:"failed_count"`
+	Results         []BatchItemResult     `json:"results"`
+	QualityWarnings []qualitylint.Warning `json:"quality_warnings,omitempty"`
 }
 
 type Service struct {
@@ -273,62 +275,125 @@ func (s *Service) BatchUpsert(ctx context.Context, in BatchUpsertInput) (*BatchU
 	for i := range in.Groundings {
 		g := in.Groundings[i]
 		g.ReqID = in.ReqID
+		target := "grounding:" + g.RepoID + "@" + g.CommitSHA
+		if strings.TrimSpace(g.RepoID) == "" || strings.TrimSpace(g.CommitSHA) == "" {
+			record(target, "", errors.BadRequest("groundings 必须提供非空的 repo_id 与 commit_sha"))
+			continue
+		}
 		saved, err := s.store.UpsertGrounding(ctx, &g)
 		id := ""
 		if saved != nil {
 			id = saved.ID
 		}
-		record("grounding:"+g.RepoID+"@"+g.CommitSHA, id, err)
+		record(target, id, err)
 	}
 	for i := range in.ChangePoints {
 		cp := in.ChangePoints[i]
 		cp.ReqID = in.ReqID
+		cp.Code = strings.TrimSpace(cp.Code)
+		cp.Type = strings.ToLower(strings.TrimSpace(cp.Type))
+		target := "change_point:" + cp.Code
+		if cp.Code == "" {
+			record(fmt.Sprintf("change_point[%d]", i), "", errors.BadRequest("change_points.code 不能为空"))
+			continue
+		}
+		if cp.Type != "reuse" && cp.Type != "modify" && cp.Type != "conflict" && cp.Type != "add" {
+			record(target, "", errors.BadRequest(fmt.Sprintf("change_points.type 必填且必须为 reuse|modify|conflict|add（当前为 %q）", cp.Type)))
+			continue
+		}
+		if strings.TrimSpace(cp.ReqText) == "" && strings.TrimSpace(cp.Gap) == "" {
+			record(target, "", errors.BadRequest("change_points.req_text（或 gap）不能为空"))
+			continue
+		}
 		saved, err := s.store.UpsertChangePoint(ctx, &cp)
 		id := ""
 		if saved != nil {
 			id = saved.ID
 		}
-		record("change_point:"+cp.Code, id, err)
+		record(target, id, err)
 	}
 	for i := range in.Entries {
 		e := in.Entries[i]
 		e.ReqID = in.ReqID
+		e.Code = strings.TrimSpace(e.Code)
+		e.Title = strings.TrimSpace(e.Title)
+		e.BodyMD = strings.TrimSpace(e.BodyMD)
+		e.GroupKey = strings.TrimSpace(e.GroupKey)
+		e.Severity = strings.ToLower(strings.TrimSpace(e.Severity))
+		target := "entry:" + e.Code
+		if e.Code == "" {
+			record(fmt.Sprintf("entry[%d]", i), "", errors.BadRequest("entries.code 不能为空"))
+			continue
+		}
+		if e.Title == "" {
+			record(target, "", errors.BadRequest("entries.title 不能为空"))
+			continue
+		}
+		if e.BodyMD == "" {
+			record(target, "", errors.BadRequest("entries.body_md 不能为空"))
+			continue
+		}
+		if e.Severity != "" && e.Severity != "blocking" && e.Severity != "high" && e.Severity != "medium" && e.Severity != "low" {
+			record(target, "", errors.BadRequest(fmt.Sprintf("entries.severity 必须为 blocking|high|medium|low（当前为 %q）", e.Severity)))
+			continue
+		}
 		saved, err := s.store.UpsertEntry(ctx, &e)
 		id := ""
 		if saved != nil {
 			id = saved.ID
+			out.QualityWarnings = append(out.QualityWarnings, qualitylint.LintEntry(*saved)...)
 		}
-		record("entry:"+e.Code, id, err)
+		record(target, id, err)
 	}
 	for i := range in.Questions {
 		q := in.Questions[i]
 		q.ReqID = in.ReqID
+		q.Code = strings.TrimSpace(q.Code)
+		q.Text = strings.TrimSpace(q.Text)
+		target := "question:" + q.Code
+		if q.Code == "" || q.Text == "" {
+			record(fmt.Sprintf("question[%d]", i), "", errors.BadRequest("questions.code 与 questions.text 均不能为空"))
+			continue
+		}
 		saved, err := s.store.UpsertQuestion(ctx, &q)
 		id := ""
 		if saved != nil {
 			id = saved.ID
 		}
-		record("question:"+q.Code, id, err)
+		record(target, id, err)
 	}
 	for i := range in.Assumptions {
 		a := in.Assumptions[i]
 		a.ReqID = in.ReqID
+		a.Decision = strings.TrimSpace(a.Decision)
+		a.TriggerCond = strings.TrimSpace(a.TriggerCond)
+		if a.Decision == "" {
+			record(fmt.Sprintf("assumption[%d]", i), "", errors.BadRequest("assumptions.decision 不能为空（请使用 decision 字段，而非 statement）"))
+			continue
+		}
 		saved, err := s.store.UpsertAssumption(ctx, &a)
 		id := ""
 		if saved != nil {
 			id = saved.ID
 		}
-		record("assumption:"+a.ID, id, err)
+		record("assumption:"+id, id, err)
 	}
 	for i := range in.Decisions {
 		d := in.Decisions[i]
 		d.ReqID = in.ReqID
+		d.Code = strings.TrimSpace(d.Code)
+		d.Statement = strings.TrimSpace(d.Statement)
+		target := "decision:" + d.Code
+		if d.Code == "" || d.Statement == "" {
+			record(fmt.Sprintf("decision[%d]", i), "", errors.BadRequest("decisions.code 与 decisions.statement 均不能为空"))
+			continue
+		}
 		saved, err := s.store.UpsertDecision(ctx, &d)
 		id := ""
 		if saved != nil {
 			id = saved.ID
 		}
-		record("decision:"+d.Code, id, err)
+		record(target, id, err)
 	}
 	return out, nil
 }

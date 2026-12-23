@@ -133,7 +133,9 @@ func (s *Store) ListBlocks(ctx context.Context, artifactID string, anchors []str
 // ApplyBlocksTx 原子执行全量校验（origin 保护 + 乐观锁）并落库，自动重算产物 content_hash 与写审计日志。
 func (s *Store) ApplyBlocksTx(ctx context.Context, art *model.Artifact, patches []BlockPatch, actorID, actorRole, actorKind string) ([]model.Block, string, error) {
 	isAI := strings.EqualFold(actorKind, "ai")
-	isAdmin := strings.EqualFold(actorRole, "admin") || strings.EqualFold(actorRole, "super_admin")
+	isAdmin := strings.EqualFold(actorRole, "admin") ||
+		strings.EqualFold(actorRole, "super_admin") ||
+		strings.EqualFold(actorRole, "super-admin")
 
 	var updatedBlocks []model.Block
 	var newArtHash string

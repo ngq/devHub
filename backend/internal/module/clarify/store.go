@@ -254,6 +254,12 @@ func (s *Store) UpsertGrounding(ctx context.Context, g *Grounding) (*Grounding, 
 }
 
 func (s *Store) UpsertChangePoint(ctx context.Context, cp *ChangePoint) (*ChangePoint, error) {
+	if cp.ID == "" && strings.TrimSpace(cp.Code) != "" {
+		var existing ChangePoint
+		if err := s.data.DB(ctx).Where("req_id = ? AND code = ?", cp.ReqID, cp.Code).First(&existing).Error; err == nil {
+			cp.ID = existing.ID
+		}
+	}
 	if cp.ID == "" {
 		cp.ID = newID("cp")
 	}

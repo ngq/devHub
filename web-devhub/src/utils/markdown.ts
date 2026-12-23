@@ -44,23 +44,149 @@ export function renderMarkdown(source?: string): string {
   return md.render(source);
 }
 
+export interface CandidateOption {
+  label: string;
+  text: string;
+  recommended?: boolean;
+}
+
+export interface ParsedEntrySuggestions {
+  options: CandidateOption[];
+  bodyWithoutSuggestions: string;
+}
+
+function splitInlineNumberedOptions(raw: string): CandidateOption[] {
+  const text = raw.trim();
+  if (!text) return [];
+  // 匹配 "1) ...；2) ..." / "1）...；2）..." / "(1) ... (2) ..." / "① ... ② ..."
+  const markerRe = /(?:^|[\s；;])((?:\d+[)）]|\(\d+\)|[①②③④⑤⑥]))\s*/g;
+  const hits: Array<{ label: string; start: number; contentStart: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = markerRe.exec(text)) !== null) {
+    hits.push({
+      label: m[1].trim(),
+      start: m.index,
+      contentStart: m.index + m[0].length,
+    });
+  }
+  if (hits.length < 2) return [];
+  const out: CandidateOption[] = [];
+  for (let i = 0; i < hits.length; i++) {
+    const end = i + 1 < hits.length ? hits[i + 1].start : text.length;
+    const body = text
+      .slice(hits[i].contentStart, end)
+      .replace(/[；;。\s]+$/, '')
+      .replace(/\*\*/g, '')
+      .trim();
+    if (body.length >= 2) {
+      out.push({
+        label: hits[i].label,
+        text: body,
+        recommended: /推荐|建议采用/.test(body),
+      });
+    }
+  }
+  return out;
+}
+
 /**
- * 从澄清条目的 body_md 中解析候选方案（如 "方案 A：..." / "A. ..." / "- 选项1：..."），
- * 方便用户在澄清工作台一键点击采纳，无需手敲大段文字。
+ * 解析澄清条目正文中的「建议」区块与候选方案：
+ * 1) 支持 spec-clarify 风格的 `**建议**：1) ...（推荐）；2) ...`（单行或多行列表）
+ * 2) 兼容 `方案 A：...` / `选项 1：...` / `A. ...` 写法
+ * 若识别出独立的「建议」行/区块，会同时返回去除该区块后的正文，避免页面重复展示。
  */
-export function extractCandidateOptions(body?: string): Array<{ label: string; text: string }> {
-  if (!body) return [];
-  const results: Array<{ label: string; text: string }> = [];
+export function parseEntrySuggestions(body?: string): ParsedEntrySuggestions {
+  if (!body) return { options: [], bodyWithoutSuggestions: '' };
+
   const lines = body.split('\n');
-  for (const raw of lines) {
-    const line = raw.trim();
-    const m = line.match(/^(?:[-*]\s*)?(?:\*\*)?(方案\s*[A-Z0-9一二三四]|选项\s*[A-Z0-9一二三四]|[A-D][.、:])(?:\*\*)?\s*[:：]?\s*(.+)$/);
-    if (m && m[2]) {
-      const cleanText = m[2].replace(/\*\*/g, '').trim();
-      if (cleanText.length >= 2) {
-        results.push({ label: m[1].replace(/[.、:]$/, '').trim(), text: cleanText });
+  const results: CandidateOption[] = [];
+  const consumedLineIdx = new Set<number>();
+
+  // 1. 优先识别显式的「建议」行或区块（如 `**建议**：1) ...；2) ...` 或 `- 建议：...`）
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const sugMatch = trimmed.match(/^(?:[-*]\s*)?(?:\*\*)?建议(?:\*\*)?\s*[:：]\s*(.*)$/);
+    if (!sugMatch) continue;
+
+    const inlinePart = (sugMatch[1] || '').trim();
+    const inlineOpts = splitInlineNumberedOptions(inlinePart);
+    if (inlineOpts.length >= 2) {
+      results.push(...inlineOpts);
+      consumedLineIdx.add(i);
+      break;
+    }
+
+    // 多行列表形式：`**建议**：\n1. ...\n2. ...` 或 `- 方案 A：...`
+    const blockOpts: CandidateOption[] = [];
+    const blockIdx = [i];
+    let j = i + 1;
+    while (j < lines.length) {
+      const nextLine = lines[j].trim();
+      if (nextLine === '') {
+        if (blockOpts.length > 0) break;
+        blockIdx.push(j);
+        j++;
+        continue;
+      }
+      const lm = nextLine.match(
+        /^(?:[-*]\s*)?(?:\*\*)?(\d+[.)）、]|方案\s*[A-Z0-9一二三四]|选项\s*[A-Z0-9一二三四]|[A-D][.、:])(?:\*\*)?\s*[:：]?\s*(.+)$/,
+      );
+      if (!lm) break;
+      const clean = lm[2].replace(/\*\*/g, '').replace(/[；;]+$/, '').trim();
+      if (clean.length >= 2) {
+        blockOpts.push({
+          label: lm[1].replace(/[.:：、]$/, '').trim(),
+          text: clean,
+          recommended: /推荐|建议采用/.test(clean),
+        });
+        blockIdx.push(j);
+      }
+      j++;
+    }
+    if (blockOpts.length >= 1) {
+      results.push(...blockOpts);
+      blockIdx.forEach((idx) => consumedLineIdx.add(idx));
+      break;
+    }
+  }
+
+  // 2. 兜底扫描正文中的 `方案 A：...` / `选项 1：...` / `A. ...`
+  if (results.length === 0) {
+    for (const raw of lines) {
+      const line = raw.trim();
+      const m = line.match(
+        /^(?:[-*]\s*)?(?:\*\*)?(方案\s*[A-Z0-9一二三四]|选项\s*[A-Z0-9一二三四]|[A-D][.、:])(?:\*\*)?\s*[:：]?\s*(.+)$/,
+      );
+      if (m && m[2]) {
+        const cleanText = m[2].replace(/\*\*/g, '').trim();
+        if (cleanText.length >= 2) {
+          results.push({
+            label: m[1].replace(/[.、:]$/, '').trim(),
+            text: cleanText,
+            recommended: /推荐|建议采用/.test(cleanText),
+          });
+        }
       }
     }
   }
-  return results.slice(0, 6);
+
+  const bodyWithoutSuggestions =
+    consumedLineIdx.size > 0
+      ? lines
+          .filter((_, idx) => !consumedLineIdx.has(idx))
+          .join('\n')
+          .replace(/^\n+/, '')
+      : body;
+
+  return {
+    options: results.slice(0, 6),
+    bodyWithoutSuggestions,
+  };
+}
+
+/**
+ * 从澄清条目的 body_md 中解析候选方案（兼容旧调用）。
+ */
+export function extractCandidateOptions(body?: string): CandidateOption[] {
+  return parseEntrySuggestions(body).options;
 }

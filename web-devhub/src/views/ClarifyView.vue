@@ -117,10 +117,10 @@
           <div class="flex items-center gap-1.5">
             <select v-model="severityFilter" class="dh-select h-8 py-0 px-2 text-[12px]">
               <option value="">全部严重度</option>
-              <option value="blocking">blocking（阻断）</option>
-              <option value="high">high（高）</option>
-              <option value="medium">medium（中）</option>
-              <option value="low">low（低）</option>
+              <option value="blocking">阻塞</option>
+              <option value="high">高</option>
+              <option value="medium">中</option>
+              <option value="low">低</option>
             </select>
             <select v-model="appliedFilter" class="dh-select h-8 py-0 px-2 text-[12px]">
               <option value="">全部落地状态</option>
@@ -170,7 +170,7 @@
                 <span class="mono text-[11px] font-semibold" style="color: var(--ink-2)">{{ item.code }}</span>
               </div>
               <div class="flex items-center gap-1">
-                <span class="dh-tag" :class="`dh-tag--${item.severity}`">{{ item.severity }}</span>
+                <span class="dh-tag" :class="`dh-tag--${item.severity}`">{{ severityLabel(item.severity) }}</span>
                 <span class="dh-tag" :class="`dh-tag--${item.state}`">
                   <span class="dh-tag__dot" />{{ stateLabel(item.state) }}
                 </span>
@@ -260,7 +260,7 @@
                 <span class="dh-tag" :class="`dh-tag--${selectedEntry.state}`">
                   <span class="dh-tag__dot" />{{ stateLabel(selectedEntry.state) }}
                 </span>
-                <span class="dh-tag" :class="`dh-tag--${selectedEntry.severity}`">{{ selectedEntry.severity }}</span>
+                <span class="dh-tag" :class="`dh-tag--${selectedEntry.severity}`">{{ severityLabel(selectedEntry.severity) }}</span>
                 <span class="dh-tag">{{ selectedEntry.group_key || 'general' }}</span>
                 <span v-if="selectedEntry.awaiting_reply" class="dh-tag dh-tag--awaiting">
                   <span class="dh-tag__dot" />待回复
@@ -294,7 +294,7 @@
           <div class="dh-card flex flex-col gap-3">
             <div class="flex items-center justify-between flex-wrap gap-2">
               <span class="text-[11px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
-                问题描述与上下文
+                01 审核意见与上下文
               </span>
               <button
                 v-if="selectedEntry.source_ref"
@@ -328,35 +328,223 @@
               </p>
             </div>
 
-            <MarkdownView
-              v-if="selectedEntry.body_md"
-              :content="selectedEntry.body_md"
-            />
-            <p v-else class="m-0 text-[13px]" style="color: var(--ink-3)">
-              （暂无详细正文描述，可在下方补充讨论或决议）
-            </p>
-
-            <!-- Candidate Option One-Click Adopt Pills -->
+            <!-- Structured Suggestion Rows with Quick Adopt (spec-clarify style) -->
             <div
               v-if="candidateOptions.length"
-              class="pt-3 flex flex-col gap-1.5"
-              style="border-top: 1px dashed var(--rule)"
+              class="flex flex-col gap-2 pb-3"
+              style="border-bottom: 1px solid var(--rule)"
             >
-              <span class="text-[11px] font-semibold" style="color: var(--ink-3)">
-                检测到候选方案（点击一键采纳到决议框）
-              </span>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="(opt, idx) in candidateOptions"
-                  :key="idx"
-                  type="button"
-                  class="dh-btn dh-btn--sm"
-                  @click="adoptOption(opt)"
-                >
-                  <span class="font-semibold">{{ opt.label }}</span>
-                  <span class="truncate max-w-[260px]" style="color: var(--ink-2)">{{ opt.text }}</span>
+              <div class="flex items-start gap-3">
+                <span class="text-[12px] font-medium shrink-0 pt-1.5 w-[44px]" style="color: var(--ink-3)">建议</span>
+                <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+                  <div
+                    v-for="(opt, idx) in candidateOptions"
+                    :key="idx"
+                    class="flex items-start justify-between gap-3 px-2.5 py-1.5 rounded transition-colors"
+                    :style="{
+                      background: isOptionAdopted(opt) ? 'var(--accent-soft, rgba(124,58,237,0.08))' : 'var(--surface-1)',
+                      border: `1px solid ${isOptionAdopted(opt) ? 'var(--accent)' : 'var(--rule)'}`,
+                    }"
+                  >
+                    <div class="flex items-start gap-2 min-w-0 text-[13px] leading-relaxed">
+                      <span class="mono font-semibold shrink-0" style="color: var(--ink-2)">{{ opt.label }}</span>
+                      <span style="color: var(--ink-1)">
+                        {{ opt.text }}
+                        <span v-if="opt.recommended" class="dh-tag dh-tag--accent ml-1.5 align-middle text-[10.5px]">推荐</span>
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0 pt-0.5">
+                      <button
+                        type="button"
+                        class="dh-btn dh-btn--sm"
+                        :class="isOptionAdopted(opt) ? 'dh-btn--primary' : ''"
+                        title="填入下方决议框，可微调后按 ⌘↵ 提交"
+                        @click="adoptOption(opt)"
+                      >
+                        {{ isOptionAdopted(opt) ? '已填入' : '采纳' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="dh-btn dh-btn--ghost dh-btn--sm"
+                        :disabled="submitting"
+                        title="直接按该方案提交澄清并跳转下一条"
+                        @click="adoptAndSubmit(opt)"
+                      >
+                        直接拍板
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <MarkdownView
+              v-if="renderedBodyMd"
+              :content="renderedBodyMd"
+            />
+            <p v-else-if="!candidateOptions.length" class="m-0 text-[13px]" style="color: var(--ink-3)">
+              （暂无详细正文描述，可在下方补充讨论或决议）
+            </p>
+          </div>
+
+          <!-- 02 原文对照（需求冲突锚点 + PRD 原文高亮行对照） -->
+          <div class="dh-card flex flex-col gap-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-center flex-wrap gap-2">
+                <span class="text-[11px] font-semibold uppercase tracking-wide mono" style="color: var(--ink-3)">
+                  02 原文对照
+                </span>
+                <span v-if="prdExcerpt.hitLines.length" class="dh-tag mono text-[11px]">
+                  {{ prdExcerpt.matchedBy === 'section' ? '章节匹配' : prdExcerpt.matchedBy === 'search' ? '搜索定位' : '定位行' }}
+                  ：{{ prdExcerpt.hitLines.slice(0, 6).map((n) => `:${n}`).join(' · ') }}
+                  {{ prdExcerpt.hitLines.length > 6 ? ` 等 ${prdExcerpt.hitLines.length} 行` : '' }}
+                </span>
+                <span v-if="relatedChangePoints.length" class="dh-tag dh-tag--blocking text-[11px]">
+                  关联差距/冲突 {{ relatedChangePoints.length }} 项
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span v-if="prdExcerpt.items.length" class="text-[11px] hidden sm:inline" style="color: var(--ink-4)">
+                  悬停行首点击 + 添加行内评论
+                </span>
+                <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="openPrdDrawer">
+                  {{ prdSourceText ? '编辑 / 查看 PRD' : '上传 PRD 原文' }}
                 </button>
               </div>
+            </div>
+
+            <!-- 关联的差距表 / 冲突对照摘要（说明哪里冲突、基于哪条需求） -->
+            <div v-if="relatedChangePoints.length" class="flex flex-col gap-2">
+              <div
+                v-for="cp in relatedChangePoints"
+                :key="cp.id"
+                class="px-3 py-2 rounded text-[12.5px] flex flex-col gap-1"
+                style="background: var(--surface-1); border: 1px solid var(--rule)"
+              >
+                <div class="flex items-center flex-wrap gap-1.5">
+                  <span class="mono font-semibold text-[11.5px]" style="color: var(--accent)">{{ cp.code }}</span>
+                  <span class="dh-tag text-[10.5px]" :class="cp.type === 'conflict' ? 'dh-tag--blocking' : ''">
+                    {{ cpTypeLabel(cp.type) }}
+                  </span>
+                  <span class="font-medium" style="color: var(--ink-1)">{{ cp.req_text }}</span>
+                </div>
+                <div v-if="cp.current || cp.gap" class="flex flex-col gap-0.5 text-[12px]" style="color: var(--ink-2)">
+                  <div v-if="cp.current"><strong style="color: var(--ink-3)">现状：</strong>{{ cp.current }}</div>
+                  <div v-if="cp.gap"><strong style="color: var(--ink-3)">冲突/差距：</strong>{{ cp.gap }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- PRD 行号上下文窗口 -->
+            <template v-if="prdSourceText">
+              <div
+                v-if="prdExcerpt.items.length"
+                class="rounded overflow-hidden"
+                style="border: 1px solid var(--rule); background: var(--surface-0)"
+              >
+                <div
+                  class="px-3 py-1.5 flex items-center justify-between gap-2 text-[12px]"
+                  style="background: var(--surface-1); border-bottom: 1px solid var(--rule); color: var(--ink-2)"
+                >
+                  <span class="font-medium truncate">
+                    {{ currentReqTitle || '原始需求 PRD' }}
+                    <span class="mono text-[11px] ml-1.5" style="color: var(--ink-4)">共 {{ prdExcerpt.totalLines }} 行</span>
+                  </span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <input
+                      v-model="prdSearchQuery"
+                      class="dh-input h-[24px] text-[11.5px] w-[150px] px-2"
+                      placeholder="跳行号如 :76 或搜词"
+                    />
+                    <button
+                      v-if="prdSearchQuery"
+                      type="button"
+                      class="dh-btn dh-btn--ghost dh-btn--sm"
+                      @click="prdSearchQuery = ''"
+                    >
+                      重置
+                    </button>
+                  </div>
+                </div>
+
+                <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
+                  <template v-for="item in prdExcerpt.items" :key="item.id">
+                    <!-- 省略段折叠条 -->
+                    <div
+                      v-if="item.kind === 'gap'"
+                      class="px-3 py-1.5 text-[11.5px] flex items-center justify-between cursor-pointer select-none"
+                      style="background: var(--surface-1); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); color: var(--ink-3)"
+                      @click="expandPrdGap(item.id)"
+                    >
+                      <span>省略第 {{ item.from }}–{{ item.to }} 行（共 {{ item.count }} 行）</span>
+                      <span class="font-medium" style="color: var(--accent)">点击展开原文</span>
+                    </div>
+
+                    <!-- 上下文行块 -->
+                    <div v-else class="flex flex-col">
+                      <div
+                        v-for="ln in item.lines"
+                        :key="ln.num"
+                        class="prd-line group flex items-stretch text-[12.5px] leading-[1.65]"
+                        :class="{ 'is-highlighted': ln.highlighted }"
+                      >
+                        <div class="w-[26px] shrink-0 flex items-center justify-center">
+                          <button
+                            type="button"
+                            class="prd-line__add"
+                            title="引用此行添加讨论/追问评论"
+                            @click="quotePrdLine(ln)"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span
+                          class="mono text-[11.5px] w-[40px] shrink-0 text-right pr-3 py-0.5 select-none"
+                          style="color: var(--ink-4)"
+                        >
+                          {{ ln.num }}
+                        </span>
+                        <div class="flex-1 min-w-0 pr-3 py-0.5 whitespace-pre-wrap break-words font-sans" style="color: var(--ink-1)">
+                          {{ ln.text || ' ' }}
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+
+              <!-- 有 PRD 原文，但当前条目未写行号或未命中 -->
+              <div
+                v-else
+                class="px-3 py-2.5 rounded flex items-center justify-between flex-wrap gap-2 text-[12.5px]"
+                style="background: var(--surface-1); border: 1px dashed var(--rule); color: var(--ink-3)"
+              >
+                <span>当前条目未标注具体 PRD 行号（如 <code class="mono">:76</code>），可输入关键词或行号即时定位原文：</span>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="prdSearchQuery"
+                    class="dh-input h-[28px] text-[12px] w-[180px]"
+                    placeholder="输入行号如 :76 或关键词"
+                  />
+                  <button type="button" class="dh-btn dh-btn--sm" @click="prdSearchQuery = ':1-25'">
+                    查看前 25 行
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <!-- 尚未上传 PRD 原文 -->
+            <div
+              v-else
+              class="px-3 py-3 rounded flex items-center justify-between flex-wrap gap-2 text-[12.5px]"
+              style="background: var(--surface-1); border: 1px dashed var(--rule); color: var(--ink-3)"
+            >
+              <span>
+                尚未在 DevHub 保存本需求的 PRD 原文（<code class="mono">req_spec #raw_prd</code>）；上传后将按条目引用的行号（如 <code class="mono">:76</code>、<code class="mono">:113</code>）自动高亮展示上下文对照。
+              </span>
+              <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="openPrdDrawer">
+                粘贴 / 导入 PRD 原文
+              </button>
             </div>
           </div>
 
@@ -496,15 +684,15 @@
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-[12px] font-medium" style="color: var(--ink-2)">模块分组</label>
-            <input v-model="newEntry.group_key" class="dh-input" placeholder="auth / billing" />
+            <input v-model="newEntry.group_key" class="dh-input" placeholder="如：登录 / 订单 / 权限" />
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-[12px] font-medium" style="color: var(--ink-2)">严重度</label>
             <select v-model="newEntry.severity" class="dh-select">
-              <option value="blocking">blocking</option>
-              <option value="high">high</option>
-              <option value="medium">medium</option>
-              <option value="low">low</option>
+              <option value="blocking">阻塞</option>
+              <option value="high">高</option>
+              <option value="medium">中</option>
+              <option value="low">低</option>
             </select>
           </div>
         </div>
@@ -585,9 +773,10 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-vue-next';
-import { devhubApi, type Assumption, type EntryState, type Resolution } from '@/api/devhub';
+import { devhubApi, type Assumption, type ChangePoint, type EntryState, type Resolution } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
-import { extractCandidateOptions } from '@/utils/markdown';
+import { parseEntrySuggestions, type CandidateOption } from '@/utils/markdown';
+import { buildPrdExcerptBlocks, type PrdExcerptLine } from '@/utils/prdExcerpt';
 import MarkdownView from '@/components/ui/MarkdownView.vue';
 import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
@@ -599,6 +788,10 @@ const reqId = computed(() => String(route.params.reqId || ''));
 
 const entries = ref<EntryState[]>([]);
 const assumptions = ref<Assumption[]>([]);
+const changePoints = ref<ChangePoint[]>([]);
+const prdSourceText = ref('');
+const prdSearchQuery = ref('');
+const expandedPrdGaps = ref<Set<string>>(new Set());
 const resolutions = ref<Resolution[]>([]);
 const loadingEntries = ref(false);
 const selectedEntry = ref<EntryState | null>(null);
@@ -656,7 +849,37 @@ const composerPlaceholder = computed(() => {
   return '说明为何需要重新打开该澄清项…';
 });
 
-const candidateOptions = computed(() => extractCandidateOptions(selectedEntry.value?.body_md));
+const parsedSuggestions = computed(() => parseEntrySuggestions(selectedEntry.value?.body_md));
+const candidateOptions = computed(() => parsedSuggestions.value.options);
+const renderedBodyMd = computed(() => parsedSuggestions.value.bodyWithoutSuggestions);
+
+const currentReqTitle = computed(() => {
+  const r = app.getReqById(reqId.value);
+  return r ? `${r.key} · ${r.title}` : '';
+});
+
+const prdExcerpt = computed(() =>
+  buildPrdExcerptBlocks(
+    prdSourceText.value,
+    selectedEntry.value?.body_md,
+    selectedEntry.value?.source_ref,
+    {
+      expandedGaps: expandedPrdGaps.value,
+      manualQuery: prdSearchQuery.value,
+    },
+  ),
+);
+
+const relatedChangePoints = computed(() => {
+  const ent = selectedEntry.value;
+  if (!ent || !changePoints.value.length) return [];
+  const hay = `${ent.title || ''}\n${ent.body_md || ''}`;
+  return changePoints.value.filter((cp) => {
+    if (cp.entry_id && cp.entry_id === ent.entry_id) return true;
+    if (cp.code && hay.includes(cp.code)) return true;
+    return false;
+  });
+});
 
 const conflictDiffParts = computed(() => {
   if (!conflictData.value) return [];
@@ -748,6 +971,28 @@ function resetFilters() {
   keyword.value = '';
 }
 
+function cpTypeLabel(t: string) {
+  return ({ reuse: '复用', modify: '改造', conflict: '冲突', add: '新增' } as Record<string, string>)[t] || t;
+}
+
+function expandPrdGap(gapId: string) {
+  const next = new Set(expandedPrdGaps.value);
+  next.add(gapId);
+  expandedPrdGaps.value = next;
+}
+
+function quotePrdLine(ln: PrdExcerptLine) {
+  const snippet = (ln.text || '').trim().slice(0, 80);
+  const quote = `> 定位：PRD 第 ${ln.num} 行${snippet ? `：${snippet}` : ''}\n\n`;
+  formAction.value = 'comment';
+  formConclusion.value = formConclusion.value.trim() ? `${formConclusion.value}\n\n${quote}` : quote;
+  app.notify(`已引用 PRD 第 ${ln.num} 行至讨论框`);
+}
+
+function severityLabel(s: string) {
+  return ({ blocking: '阻塞', high: '高', medium: '中', low: '低' } as Record<string, string>)[s] || s;
+}
+
 function stateLabel(s: string) {
   return ({ open: '未澄清', clarified: '已澄清', stale: '已过期', reopened: '已重开' } as Record<string, string>)[s] || s;
 }
@@ -768,9 +1013,24 @@ function formatTime(t?: string) {
   return t ? t.replace('T', ' ').slice(0, 19) : '';
 }
 
-function adoptOption(opt: { label: string; text: string }) {
+function formatAdoptedText(opt: CandidateOption) {
+  return `采纳 ${opt.label} ${opt.text}`;
+}
+
+function isOptionAdopted(opt: CandidateOption) {
+  return formConclusion.value.trim() === formatAdoptedText(opt).trim();
+}
+
+function adoptOption(opt: CandidateOption) {
   formAction.value = 'resolved';
-  formConclusion.value = `采纳 ${opt.label}：${opt.text}`;
+  formConclusion.value = formatAdoptedText(opt);
+  app.notify('已采纳到下方决议框，可补充备注或按 ⌘↵ 提交');
+}
+
+async function adoptAndSubmit(opt: CandidateOption) {
+  formAction.value = 'resolved';
+  formConclusion.value = formatAdoptedText(opt);
+  await submitResolution();
 }
 
 function toggleBatch(id: string) {
@@ -811,12 +1071,34 @@ async function loadData(keepEntryId?: string) {
   if (!reqId.value) return;
   loadingEntries.value = true;
   try {
-    const [eRes, aRes] = await Promise.all([
+    const [eRes, aRes, cpRes, artsRes] = await Promise.all([
       devhubApi.listEntries(reqId.value),
       devhubApi.listAssumptions(reqId.value).catch(() => ({ items: [] })),
+      devhubApi.listChangePoints(reqId.value).catch(() => ({ items: [] })),
+      devhubApi.listArtifacts(reqId.value, 'req_spec').catch(() => ({ items: [] })),
     ]);
     entries.value = eRes.items || [];
     assumptions.value = aRes.items || [];
+    changePoints.value = cpRes.items || [];
+
+    // 加载需求原文（优先 #raw_prd 块，其次拼接 req_spec 全部块）供「02 原文对照」高亮展示
+    const reqSpecArt = (artsRes.items || [])[0];
+    if (reqSpecArt?.id) {
+      try {
+        const detail = await devhubApi.getArtifact(reqSpecArt.id);
+        const rawBlock = (detail.blocks || []).find((b) => b.anchor === 'raw_prd');
+        prdSourceText.value =
+          rawBlock?.content_md ||
+          (detail.blocks || [])
+            .map((b) => b.content_md || '')
+            .filter(Boolean)
+            .join('\n\n');
+      } catch {
+        prdSourceText.value = '';
+      }
+    } else {
+      prdSourceText.value = '';
+    }
 
     const targetId = keepEntryId || selectedEntry.value?.entry_id;
     const found = entries.value.find((e) => e.entry_id === targetId);
@@ -840,6 +1122,8 @@ async function selectEntry(item: EntryState) {
   showRefPreview.value = false;
   refSnippet.value = null;
   refError.value = '';
+  prdSearchQuery.value = '';
+  expandedPrdGaps.value = new Set();
   try {
     const res = await devhubApi.listResolutions(item.entry_id);
     resolutions.value = res.items || [];
@@ -1039,8 +1323,9 @@ async function savePrdSource() {
         expect_rev: prdBlockRev.value,
       },
     ]);
+    prdSourceText.value = prdText.value;
     prdModalOpen.value = false;
-    app.notify('已保存原始 PRD 素材至 req_spec #raw_prd');
+    app.notify('已保存原始 PRD 素材至 req_spec #raw_prd，原文对照已自动生效');
   } catch (e: any) {
     app.notify(e?.message || '保存失败', 'danger');
   } finally {
@@ -1134,5 +1419,35 @@ onUnmounted(() => {
 .queue-item.is-selected {
   background: var(--surface-0);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+.prd-line {
+  transition: background var(--motion);
+}
+.prd-line:hover {
+  background: var(--surface-1);
+}
+.prd-line.is-highlighted {
+  background: rgba(245, 158, 11, 0.14);
+  box-shadow: inset 3px 0 0 #d97706;
+}
+.prd-line__add {
+  opacity: 0;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--surface-0);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--motion);
+}
+.prd-line:hover .prd-line__add,
+.prd-line__add:focus-visible {
+  opacity: 1;
 }
 </style>

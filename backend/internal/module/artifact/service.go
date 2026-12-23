@@ -9,6 +9,7 @@ import (
 
 	"github.com/ngq/admin-platform/internal/model"
 	"github.com/ngq/admin-platform/internal/pkg/errors"
+	"github.com/ngq/admin-platform/internal/pkg/qualitylint"
 	"gorm.io/gorm"
 )
 
@@ -98,14 +99,83 @@ func (s *Service) EvaluateGate(ctx context.Context, reqID, stage string) (*GateR
 				Desc: "尚未绑定代码库接地（纯业务讨论期可放行；接入代码仓库后建议补充接地）",
 			})
 		}
-		// 2. 每条假设必须有 trigger_cond 与 cost_if_wrong
+		// 2. 每条假设必须有 decision、trigger_cond 与 cost_if_wrong
 		var badAssumptions []string
-		_ = db.Raw(`SELECT id FROM dh_assumption WHERE req_id = ? AND (BTRIM(COALESCE(trigger_cond,'')) = '' OR BTRIM(COALESCE(cost_if_wrong,'')) = '')`, reqID).Scan(&badAssumptions).Error
+		_ = db.Raw(`
+			SELECT id FROM dh_assumption
+			WHERE req_id = ?
+			  AND (
+			    BTRIM(COALESCE(decision,'')) = ''
+			    OR BTRIM(COALESCE(trigger_cond,'')) = ''
+			    OR BTRIM(COALESCE(cost_if_wrong,'')) = ''
+			  )
+		`, reqID).Scan(&badAssumptions).Error
 		for _, id := range badAssumptions {
 			res.Missing = append(res.Missing, GateIssue{
 				Severity: "hard", Type: "assumption_incomplete", Target: id,
-				Desc: "假设缺少触发反驳条件（trigger_cond）或拒绝成本（cost_if_wrong）",
+				Desc: "假设缺少默认方案（decision）、触发反驳条件（trigger_cond）或拒绝成本（cost_if_wrong）",
 			})
+		}
+		// 3. 每条差距项必须具备合法四分类 type（reuse|modify|conflict|add）与非空需求描述
+		var badChangePoints []string
+		_ = db.Raw(`
+			SELECT COALESCE(NULLIF(BTRIM(code), ''), id) FROM dh_change_point
+			WHERE req_id = ?
+			  AND (
+			    LOWER(BTRIM(COALESCE(type,''))) NOT IN ('reuse','modify','conflict','add')
+			    OR (BTRIM(COALESCE(req_text,'')) = '' AND BTRIM(COALESCE(gap,'')) = '')
+			  )
+		`, reqID).Scan(&badChangePoints).Error
+		for _, target := range badChangePoints {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "change_point_incomplete", Target: target,
+				Desc: "差距项缺少合法的 type（reuse|modify|conflict|add）或缺少 req_text/gap 说明",
+			})
+		}
+		// 4. 每条澄清条目必须具备非空 title 与 body_md
+		var badEntries []string
+		_ = db.Raw(`
+			SELECT COALESCE(NULLIF(BTRIM(code), ''), id) FROM dh_entry
+			WHERE req_id = ?
+			  AND (BTRIM(COALESCE(title,'')) = '' OR BTRIM(COALESCE(body_md,'')) = '')
+		`, reqID).Scan(&badEntries).Error
+		for _, target := range badEntries {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "entry_incomplete", Target: target,
+				Desc: "澄清条目缺少 title 或 body_md 正文",
+			})
+		}
+		// 5. 每个 type = 'conflict' 的差距项必须至少关联 1 条待澄清条目（通过 entry_id 或在条目标题/正文中引用其 code）
+		var unclosedConflicts []string
+		_ = db.Raw(`
+			SELECT COALESCE(NULLIF(BTRIM(cp.code), ''), cp.id)
+			FROM dh_change_point cp
+			WHERE cp.req_id = ? AND LOWER(BTRIM(cp.type)) = 'conflict'
+			  AND NOT EXISTS (
+			    SELECT 1 FROM dh_entry e
+			    WHERE e.req_id = cp.req_id
+			      AND (
+			        (cp.entry_id IS NOT NULL AND e.id = cp.entry_id)
+			        OR (BTRIM(COALESCE(cp.code,'')) <> '' AND (e.body_md LIKE '%' || cp.code || '%' OR e.title LIKE '%' || cp.code || '%'))
+			      )
+			  )
+		`, reqID).Scan(&unclosedConflicts).Error
+		for _, target := range unclosedConflicts {
+			res.Missing = append(res.Missing, GateIssue{
+				Severity: "hard", Type: "conflict_unlinked", Target: target,
+				Desc: fmt.Sprintf("冲突差距项 %s 尚未关联任何待澄清条目（请设置 change_points.entry_id 或在对应澄清条目中引用 %s）", target, target),
+			})
+		}
+		// 6. 对每条澄清条目运行确定性内容质量检查（软提醒，指导 AI / 人工提升条目可读性与原子性）
+		var allEntries []model.Entry
+		if err := db.Where("req_id = ?", reqID).Order("sort_order ASC, code ASC").Find(&allEntries).Error; err == nil {
+			for _, ent := range allEntries {
+				for _, qw := range qualitylint.LintEntry(ent) {
+					res.Warnings = append(res.Warnings, GateIssue{
+						Severity: "soft", Type: qw.Code, Target: qw.Target, Desc: qw.Message,
+					})
+				}
+			}
 		}
 
 	case model.StageFreeze:

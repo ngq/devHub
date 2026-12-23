@@ -84,10 +84,11 @@ func AllowedByRoles(roles []string, actorKind string) Effective {
 	isAI := strings.EqualFold(strings.TrimSpace(actorKind), "ai")
 
 	for _, r := range roles {
-		switch strings.ToLower(strings.TrimSpace(r)) {
-		case "admin", "super_admin":
+		norm := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(r)), "-", "_")
+		switch norm {
+		case "admin", "super_admin", "superadmin":
 			e.Read, e.Comment, e.Write, e.Review, e.Advance = true, true, true, true, true
-		case "product", "dev", "frontend", "qa":
+		case "product", "pm", "dev", "backend", "frontend", "qa":
 			e.Read, e.Comment, e.Write, e.Review, e.Advance = true, true, true, true, true
 		case "ai":
 			e.Read, e.Comment, e.Write = true, true, true

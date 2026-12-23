@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -121,6 +123,117 @@ func (s *Service) CodeSymbol(ctx context.Context, repoID, commit, filePath, symb
 		Summary:      summary,
 		Constraint:   constraint,
 		EvidenceHash: extracted.EvidenceHash,
+	})
+}
+
+// ClientCodeSymbolInput 支持本地 IDE（方式 3）直报源码符号与片段哈希，无需服务端挂载 Git 源码。
+type ClientCodeSymbolInput struct {
+	WorkspaceID  string
+	RepoID       string
+	RepoName     string
+	Commit       string
+	FilePath     string
+	LineStart    int
+	LineEnd      int
+	Kind         string
+	Symbol       string
+	SnippetHash  string
+	EvidenceHash string
+	Summary      string
+	Constraint   string
+}
+
+// ReportClientCodeSymbol 将客户端本地读码提取的符号证据写入 dh_code_fact；必要时自动注册/复用 client 模式仓库记录。
+func (s *Service) ReportClientCodeSymbol(ctx context.Context, in ClientCodeSymbolInput) (*CodeFact, error) {
+	in.Commit = strings.TrimSpace(in.Commit)
+	in.FilePath = strings.TrimSpace(in.FilePath)
+	in.Symbol = strings.TrimSpace(in.Symbol)
+	if in.Commit == "" {
+		return nil, errors.BadRequest("客户端直报代码证据时 commit 不能为空")
+	}
+	if in.FilePath == "" || in.Symbol == "" {
+		return nil, errors.BadRequest("file_path 与 symbol 不能为空")
+	}
+
+	repoID := strings.TrimSpace(in.RepoID)
+	if repoID != "" && !strings.EqualFold(repoID, "local") {
+		if _, err := s.store.GetRepo(ctx, repoID); err != nil {
+			repoID = ""
+		}
+	} else {
+		repoID = ""
+	}
+
+	if repoID == "" {
+		wsID := strings.TrimSpace(in.WorkspaceID)
+		if wsID == "" {
+			wsList, err := s.store.ListWorkspaces(ctx)
+			if err != nil || len(wsList) == 0 {
+				return nil, errors.BadRequest("未找到可用工作区，请先创建工作区或提供有效的 repo_id")
+			}
+			wsID = wsList[0].ID
+		}
+		repoName := strings.TrimSpace(in.RepoName)
+		if repoName == "" {
+			repoName = "local-ide"
+		}
+		repos, _ := s.store.ListRepos(ctx, wsID)
+		for _, r := range repos {
+			if strings.EqualFold(r.Name, repoName) {
+				repoID = r.ID
+				break
+			}
+		}
+		if repoID == "" {
+			created, err := s.store.CreateRepo(ctx, &model.Repo{
+				WorkspaceID:   wsID,
+				Name:          repoName,
+				LocalPath:     "client://" + repoName,
+				DefaultBranch: "main",
+				ProbeMode:     "client",
+				SyncStatus:    "synced",
+				HeadCommit:    in.Commit,
+			})
+			if err != nil {
+				return nil, err
+			}
+			repoID = created.ID
+		}
+	}
+
+	evidenceHash := strings.TrimSpace(in.EvidenceHash)
+	if evidenceHash == "" {
+		evidenceHash = strings.TrimSpace(in.SnippetHash)
+	}
+	if evidenceHash == "" {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d-%d:%s:%s", in.FilePath, in.LineStart, in.LineEnd, in.Symbol, in.Summary)))
+		evidenceHash = hex.EncodeToString(sum[:])
+	}
+	kind := strings.TrimSpace(in.Kind)
+	if kind == "" {
+		kind = "client_evidence"
+	}
+	lineEnd := in.LineEnd
+	if lineEnd < in.LineStart {
+		lineEnd = in.LineStart
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		summary = fmt.Sprintf("%s %s (%s:%d-%d)", kind, in.Symbol, in.FilePath, in.LineStart, lineEnd)
+	}
+	_ = s.store.UpdateRepoHead(ctx, repoID, in.Commit)
+
+	return s.store.UpsertCodeFact(ctx, &CodeFact{
+		RepoID:       repoID,
+		CommitSHA:    in.Commit,
+		Symbol:       in.Symbol,
+		FilePath:     in.FilePath,
+		LineStart:    in.LineStart,
+		LineEnd:      lineEnd,
+		Kind:         kind,
+		Summary:      summary,
+		Constraint:   strings.TrimSpace(in.Constraint),
+		EvidenceHash: evidenceHash,
 	})
 }
 

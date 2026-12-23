@@ -104,6 +104,19 @@ export interface Resolution {
   created_at: string;
 }
 
+export interface ChangePoint {
+  id: string;
+  req_id: string;
+  entry_id?: string;
+  code: string;
+  type: 'reuse' | 'modify' | 'conflict' | 'add' | string;
+  req_text: string;
+  current: string;
+  target: string;
+  gap: string;
+  cost_if_wrong: string;
+}
+
 export interface Assumption {
   id: string;
   req_id: string;
@@ -294,6 +307,7 @@ export const devhubApi = {
   batchUpsertClarify: (reqId: string, payload: Record<string, any>) =>
     http.post(`/devhub/reqs/${reqId}/clarify/batch`, payload),
   listAssumptions: (reqId: string) => http.get<{ items: Assumption[] }>(`/devhub/reqs/${reqId}/assumptions`),
+  listChangePoints: (reqId: string) => http.get<{ items: ChangePoint[] }>(`/devhub/reqs/${reqId}/change-points`),
   updateAssumptionStatus: (id: string, status: Assumption['status']) =>
     http.post(`/devhub/assumptions/${id}/status`, { status }),
 

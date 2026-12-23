@@ -12,7 +12,8 @@
           面向中大型复杂需求 · 零 AI 依赖完整可用，接入方式 A（IDE MCP）或方式 B（Web AI）倍速提效。
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
+        <a href="/devhub-skill.zip" download="devhub-skill.zip" class="dh-btn dh-btn--sm">下载 AI Skill (.zip)</a>
         <router-link to="/workspace" class="dh-btn dh-btn--sm">前往配置仓库</router-link>
         <router-link to="/tokens" class="dh-btn dh-btn--sm">配置 PAT / 模型</router-link>
         <router-link to="/reqs/new" class="dh-btn dh-btn--primary dh-btn--sm">新建需求</router-link>
@@ -88,7 +89,7 @@ const guideMarkdown = `## 一、DevHub 适合什么场景？
 ### 第 4 步：澄清工作台高效拍板
 进入 **「澄清工作台」**：
 - **顶部模块分组条**：按业务模块查看 \`已澄清/总数\` 进度与 \`待回复\` 提醒，可展开 **「假设」** 抽屉确认或驳回 AI 假设；
-- **左侧队列**：支持状态标签（待处理 / 未澄清 / 已过期 / 待回复 / 已澄清 / 全部）、严重度（\`blocking / high / medium / low\`）与落地状态筛选；
+- **左侧队列**：支持状态标签（待处理 / 未澄清 / 已过期 / 待回复 / 已澄清 / 全部）、严重度（阻塞 / 高 / 中 / 低）与落地状态筛选；
 - **右侧详情与快捷键**：
   - 按 \`/\` 聚焦搜索框，\`J / K\` 上下切换条目，\`⌘↵\` 提交结论并自动跳下一条；
   - 若问题正文中包含 \`方案 A：...\` / \`方案 B：...\`，系统会自动提取为 **一键采纳按钮**；

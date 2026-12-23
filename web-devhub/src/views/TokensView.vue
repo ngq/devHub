@@ -61,7 +61,41 @@
             用于 `devhub-cli` 或 Claude Code / Cursor / Antigravity 远程 `/mcp` 接入；明文仅签发时展示一次。
           </p>
         </div>
-        <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">+ 签发新令牌</button>
+        <div class="flex items-center gap-2 flex-wrap">
+          <a href="/devhub-skill.zip" download="devhub-skill.zip" class="dh-btn">
+            <Download class="w-3.5 h-3.5" />
+            <span>下载 DevHub Skill (.zip)</span>
+          </a>
+          <button type="button" class="dh-btn dh-btn--primary" @click="createOpen = true">+ 签发新令牌</button>
+        </div>
+      </div>
+
+      <!-- Companion Skill Install Strip -->
+      <div
+        class="p-3.5 flex flex-col gap-2"
+        style="background: var(--surface-1); border: 1px solid var(--rule); border-radius: var(--radius)"
+      >
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div class="flex items-center gap-2 text-[13px]">
+            <Package class="w-4 h-4" style="color: var(--accent)" />
+            <span class="font-medium">配套 AI Skill 规范包（可选但强烈推荐）</span>
+            <span class="dh-tag mono">devhub/SKILL.md + 9 份手册</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" class="dh-btn dh-btn--sm" @click="copy(skillInstallCmd)">复制一键安装命令</button>
+            <a href="/devhub-skill.zip" download="devhub-skill.zip" class="dh-btn dh-btn--sm">下载压缩包</a>
+          </div>
+        </div>
+        <p class="m-0 text-[12px]" style="color: var(--ink-3)">
+          解压后将 <code class="mono">devhub/</code> 目录放入对应工具的 skills 目录（Claude Code:
+          <code class="mono">~/.claude/skills/</code> · Cursor: <code class="mono">~/.cursor/skills/</code> · Codex:
+          <code class="mono">~/.codex/skills/</code> · Antigravity: <code class="mono">~/.gemini/config/skills/</code>），即可直接用
+          <code class="mono">devhub audit / apply / plan / impl</code> 完整工作流。
+        </p>
+        <pre
+          class="mono text-[11.5px] px-2.5 py-2 m-0 overflow-x-auto"
+          style="background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius-sm); color: var(--ink-2)"
+        >{{ skillInstallCmd }}</pre>
       </div>
 
       <div v-if="freshToken" class="dh-alert dh-alert--ok flex flex-col gap-2.5">
@@ -115,7 +149,7 @@
         </div>
         <div class="flex flex-col gap-1.5">
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">
-            权限范围（最终生效 = scopes ∩ 账号角色 ∩ actor_kind 限制）
+            权限范围（默认含 read；audit / apply / plan / impl 需勾选 read + write；最终生效 = scopes ∩ 账号角色 ∩ actor_kind）
           </label>
           <div class="flex flex-wrap gap-3">
             <label v-for="sc in allScopes" :key="sc" class="flex items-center gap-1.5 text-[13px] cursor-pointer">
@@ -140,6 +174,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { Download, Package } from 'lucide-vue-next';
 import { devhubApi, type PATRecord } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
@@ -175,6 +210,11 @@ const mcpSnippet = computed(() =>
     null,
     2,
   ),
+);
+
+const skillInstallCmd = computed(
+  () =>
+    `curl -fsSL ${window.location.origin}/devhub-skill.zip -o /tmp/devhub-skill.zip && mkdir -p ~/.claude/skills && unzip -o /tmp/devhub-skill.zip -d ~/.claude/skills`,
 );
 
 function toggleScope(sc: string) {

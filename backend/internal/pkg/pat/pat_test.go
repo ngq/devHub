@@ -47,4 +47,14 @@ func TestPAT_IntersectWithRolesAndAIInvariant(t *testing.T) {
 	if !vEff.Read || vEff.Comment || vEff.Write {
 		t.Fatalf("viewer must remain read-only, got %+v", vEff)
 	}
+
+	// 5. 默认初始化的 super-admin（连字符）角色应拥有完整能力；若 actor_kind=ai 仍禁止 review/advance
+	saEff := Intersect(all, []string{"super-admin"}, "human")
+	if !saEff.Read || !saEff.Comment || !saEff.Write || !saEff.Review || !saEff.Advance {
+		t.Fatalf("expected super-admin full capabilities, got %+v", saEff)
+	}
+	saAIEff := Intersect(all, []string{"super-admin"}, "ai")
+	if !saAIEff.Read || !saAIEff.Write || saAIEff.Review || saAIEff.Advance {
+		t.Fatalf("super-admin AI must retain read/write only, got %+v", saAIEff)
+	}
 }

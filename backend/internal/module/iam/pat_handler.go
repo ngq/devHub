@@ -66,7 +66,9 @@ func (h *PATHandler) Revoke(ctx gorp.Context) {
 		return
 	}
 	tokenID := ctx.Param("id")
-	isAdmin := slices.Contains(claims.Roles, "admin") || slices.Contains(claims.Roles, "super_admin")
+	isAdmin := slices.Contains(claims.Roles, "admin") ||
+		slices.Contains(claims.Roles, "super_admin") ||
+		slices.Contains(claims.Roles, "super-admin")
 	if err := h.store.Revoke(ctx.Context(), tokenID, uint64(claims.SubjectID), isAdmin); err != nil {
 		httpx.Error(ctx, err)
 		return

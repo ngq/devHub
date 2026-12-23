@@ -8,10 +8,10 @@
 
 默认**只读诊断**，不擅自改写已存在条目；逐层输出问题清单：
 
-1. **硬校验层**：
-   - 分组 `group_key` 与严重度 `severity` 合法；
-   - 条目编号 `code` 需求内唯一、无空标题；
-   - 所有 `assumption` 具备 `trigger_cond` 与 `cost_if_wrong`；
+1. **硬校验与机器质检层**：
+   - 先调用 `gate_check(req_id, "s1_clarify")` 直接消费服务端返回的 `missing` 与确定性内容质检 `warnings`（含 `OVERLONG_ITEM_TITLE`、`ENGLISH_GROUP_KEY`、`DEFAULT_GROUP_KEY`、`TOO_MANY_QUESTIONS`、`INLINE_SOURCE_REF`、`INLINE_NUMBERED_LIST`、`MATH_SET_SYMBOL`、`PRD_JARGON`、`ESCAPED_NEWLINE`、`MISSING_THREE_PART`、`DENSE_LINE_REFS`）；
+   - 分组 `group_key` 为 2–6 字中文业务模块名，条目编号 `code` 需求内唯一、无空标题；
+   - 所有 `assumption` 具备 `decision`、`trigger_cond` 与 `cost_if_wrong`；所有 `conflict` 差距项已关联澄清条目；
    - 若已绑定代码接地：调用 `req_inspect(req_id, views=["drift"])` 确认无 `unprobed` 与未验证符号。
 2. **引用真实性层**：
    - 核对条文中提到的源码路径与符号是否通过 `code_read` / `code_symbol` 实测存在；
