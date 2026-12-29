@@ -52,4 +52,9 @@ func (r *ClarifyRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.POST("/devhub/verifications/:item_id/escalate", r.h.EscalateVerification)
 	adminAuth.GET("/devhub/reqs/:id/source-coverage", r.h.ListSourceCoverage)
 	adminAuth.POST("/devhub/reqs/:id/source-coverage/batch", r.h.BatchUpsertSourceCoverage)
+	adminAuth.GET("/devhub/reqs/:id/reaudit/preview", r.h.PreviewReaudit)
+	adminAuth.GET("/devhub/reqs/:id/reaudit/batches", r.h.ListReviewBatches)
+	adminAuth.GET("/devhub/reaudit/batches/:batch_id", r.h.GetReviewBatch)
+	adminAuth.POST("/devhub/reqs/:id/reaudit/batches", r.h.SaveReviewBatch)
+	adminAuth.POST("/devhub/reaudit/batches/:batch_id/merge", r.h.MergeReviewBatch)
 }

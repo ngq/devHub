@@ -145,28 +145,31 @@ type EntryStateRow struct {
 	Kind                string    `json:"kind"`
 	BodyMD              string    `json:"body_md"`
 	Rev                 int       `json:"rev"`
-	State               string    `json:"state"` // open|clarified|stale|reopened
+	State               string    `json:"state"` // open|clarified|stale|reopened|dismissed
 	AwaitingReply       bool      `json:"awaiting_reply"`
 	Applied             bool      `json:"applied"`
 	LatestResolutionID  *string   `json:"latest_resolution_id,omitempty"`
 	ResolvedAgainstHash *string   `json:"resolved_against_hash,omitempty"`
 	CurrentHash         string    `json:"current_hash"`
 	HasAnswer           bool      `json:"has_answer"`
+	DismissedReason     string    `json:"dismissed_reason,omitempty"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
 
-// ReqSummaryRow 需求列表摘要行（含残余量与最新门禁）。
+// ReqSummaryRow 需求列表摘要行（含残余量与轻量复审提示）。
 type ReqSummaryRow struct {
-	ID            string    `json:"id"`
-	WorkspaceID   string    `json:"workspace_id"`
-	Key           string    `json:"key"`
-	Title         string    `json:"title"`
-	Status        string    `json:"status"`
-	CurrentStage  string    `json:"current_stage"`
-	Version       string    `json:"version"`
-	RiskLevel     string    `json:"risk_level"`
-	ResidualCount int64     `json:"residual_count"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID             string    `json:"id"`
+	WorkspaceID    string    `json:"workspace_id"`
+	Key            string    `json:"key"`
+	Title          string    `json:"title"`
+	Status         string    `json:"status"`
+	CurrentStage   string    `json:"current_stage"`
+	Version        string    `json:"version"`
+	RiskLevel      string    `json:"risk_level"`
+	ResidualCount  int64     `json:"residual_count"`
+	ReauditHint    string    `json:"reaudit_hint,omitempty" gorm:"-"`
+	ReauditReasons []string  `json:"reaudit_reasons,omitempty" gorm:"-"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type Store struct {
@@ -221,22 +224,27 @@ func (s *Store) ListReqs(ctx context.Context, workspaceID string) ([]ReqSummaryR
 		       COALESCE(vr.residual_count, 0) AS residual_count, r.updated_at
 		FROM dh_req r
 		LEFT JOIN v_req_residual vr ON vr.req_id = r.id
+		WHERE r.archived_at IS NULL
 	`
 	var args []any
 	if strings.TrimSpace(workspaceID) != "" {
-		sql += " WHERE r.workspace_id = ?"
+		sql += " AND r.workspace_id = ?"
 		args = append(args, workspaceID)
 	}
 	sql += " ORDER BY r.updated_at DESC"
 	if err := s.data.DB(ctx).Raw(sql, args...).Scan(&rows).Error; err != nil {
 		return nil, errors.InternalError(fmt.Sprintf("查询需求列表失败: %v", err))
 	}
+	if rows == nil {
+		rows = make([]ReqSummaryRow, 0)
+	}
+	s.enrichReqReauditHints(ctx, rows)
 	return rows, nil
 }
 
 func (s *Store) GetReq(ctx context.Context, reqID string) (*model.Req, error) {
 	var r model.Req
-	if err := s.data.DB(ctx).Where("id = ?", reqID).First(&r).Error; err != nil {
+	if err := s.data.DB(ctx).Where("id = ? AND archived_at IS NULL", reqID).First(&r).Error; err != nil {
 		return nil, errors.NotFound("需求不存在")
 	}
 	return &r, nil
@@ -303,9 +311,22 @@ func (s *Store) UpsertEntry(ctx context.Context, e *model.Entry) (*model.Entry, 
 	e.UpdatedAt = time.Now().UTC()
 
 	var existing model.Entry
-	err := s.data.DB(ctx).Where("req_id = ? AND code = ?", e.ReqID, e.Code).First(&existing).Error
-	if err == nil {
+	found := false
+	if strings.TrimSpace(e.ID) != "" {
+		if err := s.data.DB(ctx).Where("id = ? AND req_id = ?", e.ID, e.ReqID).First(&existing).Error; err == nil {
+			found = true
+		}
+	}
+	if !found && strings.TrimSpace(e.Code) != "" {
+		if err := s.data.DB(ctx).Where("req_id = ? AND code = ?", e.ReqID, e.Code).First(&existing).Error; err == nil {
+			found = true
+		}
+	}
+	if found {
 		e.ID = existing.ID
+		if e.Code == "" {
+			e.Code = existing.Code
+		}
 		e.Rev = existing.Rev + 1
 		if saveErr := s.data.DB(ctx).Save(e).Error; saveErr != nil {
 			return nil, errors.InternalError(fmt.Sprintf("更新条目失败: %v", saveErr))
@@ -337,6 +358,14 @@ func (s *Store) GetEntryState(ctx context.Context, entryID string) (*EntryStateR
 		       e.title, e.kind, e.body_md, e.rev,
 		       v.state, v.awaiting_reply, v.applied,
 		       v.latest_resolution_id, v.resolved_against_hash, v.current_hash, v.has_answer,
+		       CASE WHEN v.state = 'dismissed' THEN COALESCE(
+		           (SELECT COALESCE(NULLIF(r.conclusion, ''), r.evidence, '')
+		            FROM dh_resolution r
+		            WHERE r.entry_id = v.entry_id AND r.action = 'dismissed'
+		            ORDER BY r.resolved_at DESC, r.id DESC
+		            LIMIT 1),
+		           ''
+		       ) ELSE '' END AS dismissed_reason,
 		       e.updated_at
 		FROM v_entry_state v
 		JOIN dh_entry e ON e.id = v.entry_id
@@ -354,6 +383,14 @@ func (s *Store) ListEntryStates(ctx context.Context, reqID, groupKey, severity, 
 		       e.title, e.kind, e.body_md, e.rev,
 		       v.state, v.awaiting_reply, v.applied,
 		       v.latest_resolution_id, v.resolved_against_hash, v.current_hash, v.has_answer,
+		       CASE WHEN v.state = 'dismissed' THEN COALESCE(
+		           (SELECT COALESCE(NULLIF(r.conclusion, ''), r.evidence, '')
+		            FROM dh_resolution r
+		            WHERE r.entry_id = v.entry_id AND r.action = 'dismissed'
+		            ORDER BY r.resolved_at DESC, r.id DESC
+		            LIMIT 1),
+		           ''
+		       ) ELSE '' END AS dismissed_reason,
 		       e.updated_at
 		FROM v_entry_state v
 		JOIN dh_entry e ON e.id = v.entry_id
@@ -490,7 +527,7 @@ func (s *Store) ListDecisions(ctx context.Context, reqID string) ([]Decision, er
 func (s *Store) LatestResolution(ctx context.Context, entryID string) (*Resolution, error) {
 	var r Resolution
 	err := s.data.DB(ctx).
-		Where("entry_id = ? AND action IN ('resolved','reopened')", entryID).
+		Where("entry_id = ? AND action IN ('resolved','reopened','dismissed')", entryID).
 		Order("resolved_at DESC, id DESC").
 		First(&r).Error
 	if err != nil {
@@ -547,4 +584,41 @@ func (s *Store) AppendEntryReceipt(ctx context.Context, rc *EntryReceipt) (*Entr
 		return nil, errors.InternalError(fmt.Sprintf("写入回执失败: %v", err))
 	}
 	return rc, nil
+}
+
+func (s *Store) GetIdempotencyReceipt(ctx context.Context, reqID, scope, key string) (*model.IdempotencyReceipt, error) {
+	if strings.TrimSpace(key) == "" {
+		return nil, nil
+	}
+	var rcpt model.IdempotencyReceipt
+	err := s.data.DB(ctx).
+		Where("req_id = ? AND scope = ? AND idempotency_key = ?", reqID, scope, strings.TrimSpace(key)).
+		First(&rcpt).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &rcpt, nil
+}
+
+func (s *Store) SaveIdempotencyReceipt(ctx context.Context, reqID, scope, key, createdBy string, payload any) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	rcpt := &model.IdempotencyReceipt{
+		ReqID:          reqID,
+		Scope:          scope,
+		IdempotencyKey: key,
+		ResponseJSON:   json.RawMessage(raw),
+		CreatedBy:      strings.TrimSpace(createdBy),
+		CreatedAt:      time.Now().UTC(),
+	}
+	return s.data.DB(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(rcpt).Error
 }

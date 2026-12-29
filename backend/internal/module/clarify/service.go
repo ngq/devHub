@@ -26,7 +26,7 @@ type ResolveInput struct {
 	ReqID        string          `json:"req_id"`
 	EntryID      string          `json:"entry_id"`
 	QuestionID   *string         `json:"question_id,omitempty"`
-	Action       string          `json:"action"` // resolved|reopened|ack_reply|comment|applied
+	Action       string          `json:"action"` // resolved|reopened|dismissed|ack_reply|comment|applied
 	Conclusion   string          `json:"conclusion"`
 	Evidence     string          `json:"evidence"`
 	SourceRefs   json.RawMessage `json:"source_refs"`
@@ -49,13 +49,14 @@ type BatchItemResult struct {
 
 // BatchUpsertInput 对应 MCP clarify_upsert 原子/分项写入。
 type BatchUpsertInput struct {
-	ReqID        string        `json:"req_id"`
-	Groundings   []Grounding   `json:"groundings,omitempty"`
-	ChangePoints []ChangePoint `json:"change_points,omitempty"`
-	Entries      []model.Entry `json:"entries,omitempty"`
-	Questions    []Question    `json:"questions,omitempty"`
-	Assumptions  []Assumption  `json:"assumptions,omitempty"`
-	Decisions    []Decision    `json:"decisions,omitempty"`
+	ReqID          string        `json:"req_id"`
+	IdempotencyKey string        `json:"idempotency_key,omitempty"`
+	Groundings     []Grounding   `json:"groundings,omitempty"`
+	ChangePoints   []ChangePoint `json:"change_points,omitempty"`
+	Entries        []model.Entry `json:"entries,omitempty"`
+	Questions      []Question    `json:"questions,omitempty"`
+	Assumptions    []Assumption  `json:"assumptions,omitempty"`
+	Decisions      []Decision    `json:"decisions,omitempty"`
 }
 
 type BatchUpsertResult struct {
@@ -227,11 +228,20 @@ func (s *Service) ResolveAdd(ctx context.Context, in ResolveInput) (any, error) 
 		return res, nil
 	}
 
-	// 3. resolved / reopened 分支（强制校验两级基线令牌 base_rev + base_hash）
-	if action != "resolved" && action != "reopened" {
-		return nil, errors.BadRequest("无效的 action（支持 resolved|reopened|ack_reply|comment|applied）")
+	// 3. resolved / reopened / dismissed 分支（强制校验两级基线令牌 base_rev + base_hash）
+	if action != "resolved" && action != "reopened" && action != "dismissed" {
+		return nil, errors.BadRequest("无效的 action（支持 resolved|reopened|dismissed|ack_reply|comment|applied）")
 	}
-	if strings.TrimSpace(in.Conclusion) == "" {
+	trimmedConclusion := strings.TrimSpace(in.Conclusion)
+	trimmedEvidence := strings.TrimSpace(in.Evidence)
+	if action == "dismissed" {
+		if trimmedConclusion == "" && trimmedEvidence == "" {
+			return nil, errors.BadRequest("撤回条目必须填写原因或依据（conclusion 或 evidence 不能为空）")
+		}
+		if trimmedConclusion == "" {
+			trimmedConclusion = trimmedEvidence
+		}
+	} else if trimmedConclusion == "" {
 		return nil, errors.BadRequest("澄清结论不能为空")
 	}
 	if in.BaseRev != nil && *in.BaseRev != cur.Rev {
@@ -261,8 +271,8 @@ func (s *Service) ResolveAdd(ctx context.Context, in ResolveInput) (any, error) 
 		ReqID:      cur.ReqID,
 		EntryID:    &entryID,
 		QuestionID: in.QuestionID,
-		Conclusion: strings.TrimSpace(in.Conclusion),
-		Evidence:   strings.TrimSpace(in.Evidence),
+		Conclusion: trimmedConclusion,
+		Evidence:   trimmedEvidence,
 		SourceRefs: in.SourceRefs,
 		ResolvedBy: in.ActorID,
 		ActorRole:  defaultRole(in.ActorRole),
@@ -285,6 +295,15 @@ func (s *Service) BatchUpsert(ctx context.Context, in BatchUpsertInput) (*BatchU
 	if _, err := s.store.GetReq(ctx, in.ReqID); err != nil {
 		return nil, err
 	}
+	idempKey := strings.TrimSpace(in.IdempotencyKey)
+	if idempKey != "" {
+		if rcpt, err := s.store.GetIdempotencyReceipt(ctx, in.ReqID, "clarify_upsert", idempKey); err == nil && rcpt != nil {
+			var cached BatchUpsertResult
+			if uErr := json.Unmarshal(rcpt.ResponseJSON, &cached); uErr == nil {
+				return &cached, nil
+			}
+		}
+	}
 	out := &BatchUpsertResult{Results: make([]BatchItemResult, 0)}
 	record := func(target, id string, err error) {
 		if err != nil {
@@ -294,6 +313,10 @@ func (s *Service) BatchUpsert(ctx context.Context, in BatchUpsertInput) (*BatchU
 			out.OKCount++
 			out.Results = append(out.Results, BatchItemResult{Target: target, OK: true, ID: id})
 		}
+	}
+	recordConflict := func(target, id, msg string) {
+		out.FailedCount++
+		out.Results = append(out.Results, BatchItemResult{Target: target, OK: false, ID: id, ErrorCode: "REV_CONFLICT", Message: msg})
 	}
 
 	for i := range in.Groundings {
@@ -339,13 +362,17 @@ func (s *Service) BatchUpsert(ctx context.Context, in BatchUpsertInput) (*BatchU
 	for i := range in.Entries {
 		e := in.Entries[i]
 		e.ReqID = in.ReqID
+		e.ID = strings.TrimSpace(e.ID)
 		e.Code = strings.TrimSpace(e.Code)
 		e.Title = strings.TrimSpace(e.Title)
 		e.BodyMD = strings.TrimSpace(e.BodyMD)
 		e.GroupKey = strings.TrimSpace(e.GroupKey)
 		e.Severity = strings.ToLower(strings.TrimSpace(e.Severity))
 		target := "entry:" + e.Code
-		if e.Code == "" {
+		if e.Code == "" && e.ID != "" {
+			target = "entry:" + e.ID
+		}
+		if e.Code == "" && e.ID == "" {
 			record(fmt.Sprintf("entry[%d]", i), "", errors.BadRequest("entries.code 不能为空"))
 			continue
 		}
@@ -360,6 +387,13 @@ func (s *Service) BatchUpsert(ctx context.Context, in BatchUpsertInput) (*BatchU
 		if e.Severity != "" && e.Severity != "blocking" && e.Severity != "high" && e.Severity != "medium" && e.Severity != "low" {
 			record(target, "", errors.BadRequest(fmt.Sprintf("entries.severity 必须为 blocking|high|medium|low（当前为 %q）", e.Severity)))
 			continue
+		}
+		if e.ID != "" && e.Rev > 0 {
+			existing, getErr := s.store.GetEntry(ctx, e.ID)
+			if getErr == nil && existing != nil && existing.ReqID == in.ReqID && existing.Rev != e.Rev {
+				recordConflict(target, existing.ID, fmt.Sprintf("条目版本冲突（期望 rev=%d，当前 rev=%d），禁止静默覆盖", e.Rev, existing.Rev))
+				continue
+			}
 		}
 		saved, err := s.store.UpsertEntry(ctx, &e)
 		id := ""
@@ -418,6 +452,9 @@ func (s *Service) BatchUpsert(ctx context.Context, in BatchUpsertInput) (*BatchU
 			id = saved.ID
 		}
 		record(target, id, err)
+	}
+	if idempKey != "" {
+		_ = s.store.SaveIdempotencyReceipt(ctx, in.ReqID, "clarify_upsert", idempKey, "", out)
 	}
 	return out, nil
 }

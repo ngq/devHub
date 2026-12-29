@@ -36,16 +36,30 @@ func (s *Service) UpdateReq(ctx context.Context, reqID, key, title string, riskL
 			updates["risk_level"] = rl
 		}
 	}
-	if err := s.store.data.DB(ctx).Model(&model.Req{}).Where("id = ?", reqID).Updates(updates).Error; err != nil {
-		return nil, pkgerr.InternalError(fmt.Sprintf("更新需求失败: %v", err))
+	res := s.store.data.DB(ctx).Model(&model.Req{}).Where("id = ? AND archived_at IS NULL", reqID).Updates(updates)
+	if res.Error != nil {
+		return nil, pkgerr.InternalError(fmt.Sprintf("更新需求失败: %v", res.Error))
+	}
+	if res.RowsAffected == 0 {
+		return nil, pkgerr.NotFound("需求不存在或已归档")
 	}
 	return s.store.GetReq(ctx, reqID)
 }
 
-// DeleteReq 删除需求（数据库外键级联清理关联条目与产物）。
+// DeleteReq 软归档删除需求（写入 archived_at，永不触发物理 DELETE，完整保护 append-only 审计触发器）。
 func (s *Service) DeleteReq(ctx context.Context, reqID string) error {
-	if err := s.store.data.DB(ctx).Where("id = ?", reqID).Delete(&model.Req{}).Error; err != nil {
-		return pkgerr.InternalError(fmt.Sprintf("删除需求失败: %v", err))
+	now := time.Now().UTC()
+	res := s.store.data.DB(ctx).Model(&model.Req{}).
+		Where("id = ? AND archived_at IS NULL", reqID).
+		Updates(map[string]any{
+			"archived_at": now,
+			"updated_at":  now,
+		})
+	if res.Error != nil {
+		return pkgerr.InternalError(fmt.Sprintf("归档删除需求失败: %v", res.Error))
+	}
+	if res.RowsAffected == 0 {
+		return pkgerr.NotFound("需求不存在或已归档")
 	}
 	return nil
 }

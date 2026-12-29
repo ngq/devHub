@@ -33,6 +33,7 @@ func newTestClarifyService(t *testing.T) (*Service, *gorm.DB) {
 			target_repo_id TEXT NOT NULL DEFAULT '',
 			target_branch TEXT NOT NULL DEFAULT '',
 			risk_level TEXT NOT NULL DEFAULT 'standard',
+			archived_at DATETIME NULL DEFAULT NULL,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
 		)`,

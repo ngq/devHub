@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/wire"
+	"github.com/ngq/admin-platform/internal/middleware"
 	"github.com/ngq/admin-platform/internal/model"
 	pkgerr "github.com/ngq/admin-platform/internal/pkg/errors"
 	gorp "github.com/ngq/gorp"
@@ -61,7 +62,7 @@ func (h *Handler) CreateReq(ctx gorp.Context) {
 }
 
 func (h *Handler) GetReq(ctx gorp.Context) {
-	r, err := h.svc.GetReq(ctx.Context(), ctx.Param("id"))
+	r, err := h.svc.GetReqDetail(ctx.Context(), ctx.Param("id"))
 	if err != nil {
 		httpx.Error(ctx, err)
 		return
@@ -92,7 +93,7 @@ func (h *Handler) DeleteReq(ctx gorp.Context) {
 		httpx.Error(ctx, err)
 		return
 	}
-	httpx.Success(ctx, map[string]any{"deleted": true})
+	httpx.Success(ctx, map[string]any{"deleted": true, "archived": true})
 }
 
 func (h *Handler) ApplyClarifications(ctx gorp.Context) {
@@ -288,6 +289,14 @@ func (h *Handler) BatchUpsert(ctx gorp.Context) {
 }
 
 func actorIDFromContext(ctx gorp.Context) string {
+	if id, ok := middleware.GetPATIdentity(ctx); ok && id != nil {
+		if id.UserID > 0 {
+			return fmt.Sprintf("u:%d", id.UserID)
+		}
+		if s := strings.TrimSpace(id.Username); s != "" {
+			return s
+		}
+	}
 	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
 		return fmt.Sprintf("u:%d", claims.SubjectID)
 	}
@@ -297,6 +306,43 @@ func actorIDFromContext(ctx gorp.Context) string {
 		}
 	}
 	return ""
+}
+
+func actorMetaFromContext(ctx gorp.Context) (actorID, actorRole, actorKind string) {
+	actorKind = "human"
+	if id, ok := middleware.GetPATIdentity(ctx); ok && id != nil {
+		if id.UserID > 0 {
+			actorID = fmt.Sprintf("u:%d", id.UserID)
+		} else {
+			actorID = strings.TrimSpace(id.Username)
+		}
+		if len(id.Roles) > 0 {
+			actorRole = id.Roles[0]
+		}
+		if k := strings.TrimSpace(id.ActorKind); k != "" {
+			actorKind = k
+		}
+	}
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		if actorID == "" {
+			actorID = fmt.Sprintf("u:%d", claims.SubjectID)
+		}
+		if actorRole == "" && len(claims.Roles) > 0 {
+			actorRole = claims.Roles[0]
+		}
+	}
+	if actorID == "" {
+		actorID = actorIDFromContext(ctx)
+	}
+	if v, ok := ctx.Get("actor_kind"); ok && actorKind == "human" {
+		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
+			actorKind = s
+		}
+	}
+	if actorRole == "" {
+		actorRole = "product"
+	}
+	return actorID, actorRole, actorKind
 }
 
 func (h *Handler) ListVerifications(ctx gorp.Context) {
@@ -400,6 +446,66 @@ func (h *Handler) BatchUpsertSourceCoverage(ctx gorp.Context) {
 		return
 	}
 	res, err := h.svc.BatchUpsertSourceCoverage(ctx.Context(), ctx.Param("id"), req.Items)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) PreviewReaudit(ctx gorp.Context) {
+	res, err := h.svc.PreviewReaudit(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) ListReviewBatches(ctx gorp.Context) {
+	list, err := h.svc.ListReviewBatches(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) GetReviewBatch(ctx gorp.Context) {
+	detail, err := h.svc.GetReviewBatch(ctx.Context(), ctx.Param("batch_id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, detail)
+}
+
+func (h *Handler) SaveReviewBatch(ctx gorp.Context) {
+	var in SaveReviewBatchInput
+	if err := ctx.Bind(&in); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	actorID, _, actorKind := actorMetaFromContext(ctx)
+	res, err := h.svc.SaveReviewBatch(ctx.Context(), ctx.Param("id"), in, actorID, actorKind)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) MergeReviewBatch(ctx gorp.Context) {
+	var req struct {
+		CandidateIDs   []string `json:"candidate_ids"`
+		IdempotencyKey string   `json:"idempotency_key"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	actorID, actorRole, actorKind := actorMetaFromContext(ctx)
+	res, err := h.svc.MergeReviewBatch(ctx.Context(), ctx.Param("batch_id"), req.CandidateIDs, req.IdempotencyKey, actorID, actorRole, actorKind)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return

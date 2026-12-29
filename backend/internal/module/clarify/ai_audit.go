@@ -17,12 +17,16 @@ import (
 
 // UpdateReqTarget 绑定需求的代码接地目标仓库与基准分支（如 dev / release/v2.0）。
 func (s *Store) UpdateReqTarget(ctx context.Context, reqID, repoID, branch string) (*model.Req, error) {
-	if err := s.data.DB(ctx).Model(&model.Req{}).Where("id = ?", reqID).Updates(map[string]any{
+	res := s.data.DB(ctx).Model(&model.Req{}).Where("id = ? AND archived_at IS NULL", reqID).Updates(map[string]any{
 		"target_repo_id": strings.TrimSpace(repoID),
 		"target_branch":  strings.TrimSpace(branch),
 		"updated_at":     time.Now().UTC(),
-	}).Error; err != nil {
-		return nil, pkgerr.InternalError(fmt.Sprintf("更新需求目标分支失败: %v", err))
+	})
+	if res.Error != nil {
+		return nil, pkgerr.InternalError(fmt.Sprintf("更新需求目标分支失败: %v", res.Error))
+	}
+	if res.RowsAffected == 0 {
+		return nil, pkgerr.NotFound("需求不存在或已归档")
 	}
 	return s.GetReq(ctx, reqID)
 }
@@ -237,6 +241,26 @@ func (s *Service) RunAIAuditStream(ctx context.Context, in AIAuditInput, onEvent
 		userMsg += fmt.Sprintf("关联只读仓库：%s（基准分支：%s）。请先调用 list_files / read_file / search_code 核查关键实现，再输出最终 JSON。\n\n", repo.Name, branch)
 	} else {
 		userMsg += "（当前未绑定代码仓库，请基于 PRD 文档本身进行四维审阅并直接输出最终 JSON。）\n\n"
+	}
+	if existingEntries, listErr := s.store.ListEntryStates(ctx, in.ReqID, "", "", ""); listErr == nil && len(existingEntries) > 0 {
+		var activeLines, dismissedLines []string
+		for _, e := range existingEntries {
+			if e.State == "dismissed" {
+				reason := strings.TrimSpace(e.DismissedReason)
+				if reason == "" {
+					reason = "人工已撤回"
+				}
+				dismissedLines = append(dismissedLines, fmt.Sprintf("- [%s] %s（已撤回原因：%s）", e.Code, e.Title, reason))
+			} else {
+				activeLines = append(activeLines, fmt.Sprintf("- [%s] (%s/%s) %s", e.Code, e.State, e.Severity, e.Title))
+			}
+		}
+		if len(activeLines) > 0 {
+			userMsg += "=== 已有澄清条目（请勿重复创建同义条目） ===\n" + strings.Join(activeLines, "\n") + "\n\n"
+		}
+		if len(dismissedLines) > 0 {
+			userMsg += "=== 已撤回条目及撤回依据（禁止重复提问已撤回的问题） ===\n" + strings.Join(dismissedLines, "\n") + "\n\n"
+		}
 	}
 	userMsg += "=== PRD 原文 ===\n" + prd
 
