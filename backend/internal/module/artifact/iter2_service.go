@@ -110,10 +110,14 @@ func (s *Service) ListDependencies(ctx context.Context, artifactID string) ([]Ar
 	return deps, stale, nil
 }
 
-// MaterializeContextPack 物化裁剪后的不可变上下文包快照（仅消费 confirmed 块）。
+// MaterializeContextPack 基于统一 PlanInput 物化裁剪后的不可变上下文包快照（仅消费 confirmed 块，显式暴露未决/待核实标记）。
 func (s *Service) MaterializeContextPack(ctx context.Context, reqID, stage, actorID string, include, exclude []string) (*ContextPack, error) {
 	if strings.TrimSpace(reqID) == "" || strings.TrimSpace(stage) == "" {
 		return nil, errors.BadRequest("req_id 与 stage 不能为空")
+	}
+	planInput, err := s.BuildPlanInput(ctx, reqID)
+	if err != nil {
+		return nil, err
 	}
 	arts, err := s.store.ListArtifacts(ctx, reqID, "")
 	if err != nil {
@@ -131,13 +135,18 @@ func (s *Service) MaterializeContextPack(ctx context.Context, reqID, stage, acto
 
 	consumed := make([]map[string]any, 0, len(arts))
 	payload := map[string]any{
-		"req_id": reqID,
-		"stage":  stage,
+		"req_id":        reqID,
+		"stage":         stage,
+		"risk_level":    planInput.RiskLevel,
+		"current_stage": planInput.CurrentStage,
 	}
 
 	artifactsMap := make(map[string]any)
 	for _, a := range arts {
-		blocks, _ := s.store.ListBlocks(ctx, a.ID, nil)
+		blocks, blkErr := s.store.ListBlocks(ctx, a.ID, nil)
+		if blkErr != nil {
+			return nil, blkErr
+		}
 		confirmedBlocks := make([]model.Block, 0, len(blocks))
 		for _, b := range blocks {
 			if b.Origin == model.OriginConfirmed {
@@ -160,10 +169,23 @@ func (s *Service) MaterializeContextPack(ctx context.Context, reqID, stage, acto
 	}
 	payload["artifacts"] = artifactsMap
 
+	if wantSection("confirmed_blocks") {
+		payload["confirmed_blocks"] = planInput.ConfirmedBlocks
+	}
+	if wantSection("unresolved_entries") {
+		payload["unresolved_entries"] = planInput.UnresolvedEntries
+	}
+	if wantSection("open_verifications") {
+		payload["open_verifications"] = planInput.OpenVerifications
+	}
+	if wantSection("change_points") {
+		payload["change_points"] = planInput.ChangePoints
+	}
+	if wantSection("ac_anchors") {
+		payload["ac_anchors"] = planInput.ACAnchors
+	}
 	if wantSection("impl_plan.tasks") || wantSection("tasks") {
-		if tasks, err := s.store.ListImplTasks(ctx, reqID); err == nil {
-			payload["tasks"] = tasks
-		}
+		payload["tasks"] = planInput.Tasks
 	}
 
 	hash, err := contenthash.DigestCanonicalJSON(payload)
@@ -213,13 +235,23 @@ func (s *Service) ListReviews(ctx context.Context, artifactID string) ([]Review,
 	return s.store.ListReviews(ctx, artifactID)
 }
 
-// UpsertImplTasks 批量写入实施计划任务并在落库前执行 Kahn 拓扑环检测。
+// UpsertImplTasks 批量写入实施计划任务，在落库前执行严格 cp_refs / ac_refs 归属校验与 Kahn 拓扑环检测。
 func (s *Service) UpsertImplTasks(ctx context.Context, reqID, artifactID string, tasks []ImplTask) ([]ImplTask, error) {
-	if strings.TrimSpace(reqID) == "" {
+	reqID = strings.TrimSpace(reqID)
+	if reqID == "" {
 		return nil, errors.BadRequest("req_id 不能为空")
 	}
+
+	// 严格校验所有 cp_refs 与 ac_refs 均归属于当前 req_id 且真实存在
+	if err := s.validateImplTaskRefs(ctx, reqID, tasks); err != nil {
+		return nil, err
+	}
+
 	if artifactID == "" {
-		arts, _ := s.store.ListArtifacts(ctx, reqID, "impl_plan")
+		arts, err := s.store.ListArtifacts(ctx, reqID, "impl_plan")
+		if err != nil {
+			return nil, err
+		}
 		if len(arts) > 0 {
 			artifactID = arts[0].ID
 		} else {
@@ -231,7 +263,10 @@ func (s *Service) UpsertImplTasks(ctx context.Context, reqID, artifactID string,
 		}
 	}
 
-	existing, _ := s.store.ListImplTasks(ctx, reqID)
+	existing, err := s.store.ListImplTasks(ctx, reqID)
+	if err != nil {
+		return nil, err
+	}
 	merged := mergeTasksForCycleCheck(existing, tasks)
 	if hasCycle, cycleNodes := DetectTaskCycle(merged); hasCycle {
 		return nil, errors.BadRequest(fmt.Sprintf("实施任务依赖存在循环环路: %s", strings.Join(cycleNodes, " -> ")))
@@ -252,6 +287,100 @@ func (s *Service) UpsertImplTasks(ctx context.Context, reqID, artifactID string,
 		saved = append(saved, *res)
 	}
 	return saved, nil
+}
+
+func (s *Service) validateImplTaskRefs(ctx context.Context, reqID string, tasks []ImplTask) error {
+	needCPCheck := false
+	needACCheck := false
+
+	type parsedRefs struct {
+		cpRefs []string
+		acRefs []string
+	}
+	parsed := make([]parsedRefs, len(tasks))
+	for i, t := range tasks {
+		seq := t.Seq
+		if seq <= 0 {
+			seq = i + 1
+		}
+		cps, err := parseStringSliceJSON(t.CPRefs)
+		if err != nil {
+			return errors.BadRequest(fmt.Sprintf("任务 #%d (%s) 的 cp_refs 不是合法字符串数组: %v", seq, t.Title, err))
+		}
+		acs, err := parseStringSliceJSON(t.ACRefs)
+		if err != nil {
+			return errors.BadRequest(fmt.Sprintf("任务 #%d (%s) 的 ac_refs 不是合法字符串数组: %v", seq, t.Title, err))
+		}
+		if len(cps) > 0 {
+			needCPCheck = true
+		}
+		if len(acs) > 0 {
+			needACCheck = true
+		}
+		parsed[i] = parsedRefs{cpRefs: cps, acRefs: acs}
+	}
+
+	db := s.store.DB(ctx)
+
+	var validCPs map[string]bool
+	if needCPCheck {
+		type cpKey struct {
+			ID   string `gorm:"column:id"`
+			Code string `gorm:"column:code"`
+		}
+		var rows []cpKey
+		if err := db.Table("dh_change_point").Select("id, code").Where("req_id = ?", reqID).Find(&rows).Error; err != nil {
+			return errors.InternalError(fmt.Sprintf("校验 cp_refs 失败: %v", err))
+		}
+		validCPs = make(map[string]bool, len(rows)*2)
+		for _, r := range rows {
+			if id := strings.TrimSpace(r.ID); id != "" {
+				validCPs[id] = true
+			}
+			if code := strings.TrimSpace(r.Code); code != "" {
+				validCPs[code] = true
+			}
+		}
+	}
+
+	var validACs map[string]bool
+	if needACCheck {
+		var anchors []string
+		if err := db.Raw(`
+			SELECT b.anchor
+			FROM dh_block b
+			JOIN dh_artifact a ON a.id = b.artifact_id
+			WHERE a.req_id = ? AND a.kind = 'req_spec' AND b.anchor LIKE 'ac.%'
+		`, reqID).Scan(&anchors).Error; err != nil {
+			return errors.InternalError(fmt.Sprintf("校验 ac_refs 失败: %v", err))
+		}
+		validACs = make(map[string]bool, len(anchors))
+		for _, anc := range anchors {
+			if anc = strings.TrimSpace(anc); anc != "" {
+				validACs[anc] = true
+			}
+		}
+	}
+
+	for i, t := range tasks {
+		seq := t.Seq
+		if seq <= 0 {
+			seq = i + 1
+		}
+		for _, ref := range parsed[i].cpRefs {
+			refTrim := strings.TrimSpace(ref)
+			if refTrim == "" || !validCPs[refTrim] {
+				return errors.BadRequest(fmt.Sprintf("任务 #%d (%s) 引用了无效或跨需求的 cp_ref %q（须匹配当前需求 dh_change_point 的 id 或 code）", seq, t.Title, ref))
+			}
+		}
+		for _, ref := range parsed[i].acRefs {
+			refTrim := strings.TrimSpace(ref)
+			if refTrim == "" || !validACs[refTrim] {
+				return errors.BadRequest(fmt.Sprintf("任务 #%d (%s) 引用了无效或跨需求的 ac_ref %q（须匹配当前需求 req_spec 的 ac.* 块 anchor）", seq, t.Title, ref))
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) ListImplTasksWithCoverage(ctx context.Context, reqID string) ([]ImplTask, []UncoveredCPRow, error) {

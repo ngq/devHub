@@ -82,9 +82,12 @@ type ImplTask struct {
 	ID             string          `gorm:"column:id;primaryKey" json:"id"`
 	ArtifactID     string          `gorm:"column:artifact_id;not null" json:"artifact_id"`
 	ReqID          string          `gorm:"column:req_id;not null" json:"req_id"`
+	Code           string          `gorm:"column:code;not null;default:''" json:"code"`
 	Seq            int             `gorm:"column:seq;not null" json:"seq"`
 	Title          string          `gorm:"column:title;not null" json:"title"`
 	SliceType      string          `gorm:"column:slice_type;not null" json:"slice_type"` // vertical|horizontal
+	OwnerRole      string          `gorm:"column:owner_role;not null;default:''" json:"owner_role"`
+	Description    string          `gorm:"column:description;not null;default:''" json:"description"`
 	ACRefs         json.RawMessage `gorm:"column:ac_refs;type:jsonb" json:"ac_refs"`
 	CPRefs         json.RawMessage `gorm:"column:cp_refs;type:jsonb" json:"cp_refs"`
 	SymbolRefs     json.RawMessage `gorm:"column:symbol_refs;type:jsonb" json:"symbol_refs"`
@@ -286,12 +289,15 @@ func (s *Store) UpsertImplTask(ctx context.Context, t *ImplTask) (*ImplTask, err
 	t.SymbolRefs = ensureJSONArr(t.SymbolRefs)
 	t.DependsOn = ensureJSONArr(t.DependsOn)
 	t.ForbiddenPaths = ensureJSONArr(t.ForbiddenPaths)
+	t.Code = strings.TrimSpace(t.Code)
+	t.OwnerRole = strings.TrimSpace(t.OwnerRole)
+	t.Description = strings.TrimSpace(t.Description)
 	if t.CreatedAt.IsZero() {
 		t.CreatedAt = time.Now().UTC()
 	}
 	err := s.data.DB(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "artifact_id"}, {Name: "seq"}},
-		DoUpdates: clause.AssignmentColumns([]string{"title", "slice_type", "ac_refs", "cp_refs", "symbol_refs", "depends_on", "verify_cmd", "freedom", "forbidden_paths", "state"}),
+		DoUpdates: clause.AssignmentColumns([]string{"code", "title", "slice_type", "owner_role", "description", "ac_refs", "cp_refs", "symbol_refs", "depends_on", "verify_cmd", "freedom", "forbidden_paths", "state"}),
 	}).Create(t).Error
 	if err != nil {
 		return nil, errors.InternalError(fmt.Sprintf("保存实施任务失败: %v", err))

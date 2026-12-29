@@ -121,6 +121,15 @@ func (h *Handler) GateCheck(ctx gorp.Context) {
 	httpx.Success(ctx, res)
 }
 
+func (h *Handler) GetReadiness(ctx gorp.Context) {
+	res, err := h.svc.GetReadiness(ctx.Context(), ctx.Param("id"), ctx.Query("stage"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
 func (h *Handler) StageAdvance(ctx gorp.Context) {
 	var req struct {
 		Stage     string `json:"stage" binding:"required"`

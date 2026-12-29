@@ -42,11 +42,23 @@ type GateIssue struct {
 	Desc     string `json:"desc"`
 }
 
+// GateSummary 汇总门禁评估维度的关键计数，防止分母为空时误判 100%。
+type GateSummary struct {
+	ReadyCount           int  `json:"ready_count"`
+	BlockedCount         int  `json:"blocked_count"`
+	PendingVerifyCount   int  `json:"pending_verify_count"`
+	UncheckedSourceCount int  `json:"unchecked_source_count"`
+	FailedCheckCount     int  `json:"failed_check_count"`
+	HasEvalTargets       bool `json:"has_eval_targets"`
+}
+
 // GateResult 为 gate_check 的标准结构化输出。
 type GateResult struct {
 	ReqID    string      `json:"req_id"`
 	Stage    string      `json:"stage"`
+	Status   string      `json:"status"` // ready|blocked|pending_verification|check_failed
 	Passed   bool        `json:"passed"`
+	Summary  GateSummary `json:"summary"`
 	Missing  []GateIssue `json:"missing"`
 	Warnings []GateIssue `json:"warnings"`
 }

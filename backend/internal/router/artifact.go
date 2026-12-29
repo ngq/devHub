@@ -42,5 +42,6 @@ func (r *ArtifactRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.POST("/devhub/reqs/:id/change-requests", r.h.CreateChangeRequest)
 	adminAuth.POST("/devhub/change-requests/:cr_id/accept", r.h.AcceptChangeRequest)
 	adminAuth.GET("/devhub/reqs/:id/gate", r.h.GateCheck)
+	adminAuth.GET("/devhub/reqs/:id/readiness", r.h.GetReadiness)
 	adminAuth.POST("/devhub/reqs/:id/advance", r.h.StageAdvance)
 }

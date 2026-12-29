@@ -59,7 +59,10 @@ func (s *Service) SyncImplTasksToWorkItems(ctx context.Context, reqID, actorID s
 			skipped++
 			continue
 		}
-		role := inferRoleFromTask(t.Title, t.VerifyCmd)
+		role := strings.TrimSpace(t.OwnerRole)
+		if role == "" {
+			role = inferRoleFromTask(t.Title, t.VerifyCmd)
+		}
 		acRefs := t.ACRefs
 		if len(acRefs) == 0 {
 			acRefs = json.RawMessage(`[]`)
@@ -123,18 +126,21 @@ type AIPlanResult struct {
 type aiPlanPayload struct {
 	Summary string `json:"summary"`
 	Tasks   []struct {
-		Seq       int      `json:"seq"`
-		Title     string   `json:"title"`
-		SliceType string   `json:"slice_type"`
-		ACRefs    []string `json:"ac_refs"`
-		CPRefs    []string `json:"cp_refs"`
-		DependsOn []string `json:"depends_on"`
-		VerifyCmd string   `json:"verify_cmd"`
-		Freedom   string   `json:"freedom"`
+		Code        string   `json:"code"`
+		Seq         int      `json:"seq"`
+		Title       string   `json:"title"`
+		SliceType   string   `json:"slice_type"`
+		OwnerRole   string   `json:"owner_role"`
+		Description string   `json:"description"`
+		ACRefs      []string `json:"ac_refs"`
+		CPRefs      []string `json:"cp_refs"`
+		DependsOn   []string `json:"depends_on"`
+		VerifyCmd   string   `json:"verify_cmd"`
+		Freedom     string   `json:"freedom"`
 	} `json:"tasks"`
 }
 
-// RunAIPlanStream 基于最终规格文档（req_spec）与代码目录，通过 OpenAI 兼容模型流式生成无环垂直切片计划。
+// RunAIPlanStream 基于统一 PlanInput（仅消费 confirmed 块，显式传入未决与待核实标记），通过 OpenAI 兼容模型流式生成无环垂直切片计划。
 func (s *Service) RunAIPlanStream(ctx context.Context, reqID string, onEvent func(PlanProgressEvent)) (*AIPlanResult, error) {
 	emit := func(ev PlanProgressEvent) {
 		if onEvent != nil {
@@ -143,7 +149,7 @@ func (s *Service) RunAIPlanStream(ctx context.Context, reqID string, onEvent fun
 	}
 
 	db := s.store.DB(ctx)
-	emit(PlanProgressEvent{Stage: "init", Message: "正在读取需求规格、变更点与模型配置…"})
+	emit(PlanProgressEvent{Stage: "init", Message: "正在读取已确认规格、未决/待核实标记、变更点与模型配置…"})
 
 	var reqObj model.Req
 	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
@@ -155,27 +161,33 @@ func (s *Service) RunAIPlanStream(ctx context.Context, reqID string, onEvent fun
 		return nil, errors.BadRequest("尚未配置或启用大模型，请先前往「PAT & MCP」配置 OpenAI 兼容 API Key")
 	}
 
-	// 读取 req_spec 全部块内容
-	var specBlocks []model.Block
-	_ = db.Raw(`
-		SELECT b.* FROM dh_block b
-		JOIN dh_artifact a ON a.id = b.artifact_id
-		WHERE a.req_id = ? AND a.kind = 'req_spec'
-		ORDER BY b.updated_at DESC
-	`, reqID).Scan(&specBlocks).Error
-	if len(specBlocks) == 0 {
-		return nil, errors.BadRequest("当前需求尚无规格文档内容，请先编写 PRD 或合入澄清结论")
+	planInput, err := s.BuildPlanInput(ctx, reqID)
+	if err != nil {
+		return nil, err
+	}
+	if len(planInput.ConfirmedBlocks) == 0 {
+		return nil, errors.BadRequest("当前需求尚无已确认（confirmed）的规格或设计块，请先确认需求规格后再生成实施计划")
 	}
 
 	var specText strings.Builder
-	for _, b := range specBlocks {
-		fmt.Fprintf(&specText, "### #%s\n%s\n\n", b.Anchor, b.ContentMD)
+	for _, b := range planInput.ConfirmedBlocks {
+		fmt.Fprintf(&specText, "### [%s] #%s (confirmed rev %d)\n%s\n\n", b.ArtifactKind, b.Anchor, b.Rev, b.ContentMD)
 	}
 
-	uncovered, _ := s.store.ListUncoveredCPs(ctx, reqID)
 	var cpText strings.Builder
-	for _, cp := range uncovered {
-		fmt.Fprintf(&cpText, "- %s [%s]: %s\n", cp.CPID, cp.CPType, cp.Summary)
+	for _, cp := range planInput.ChangePoints {
+		fmt.Fprintf(&cpText, "- %s [%s]: req=%s | current=%s | target=%s | gap=%s\n",
+			cp.Code, cp.Type, cp.ReqText, cp.Current, cp.Target, cp.Gap)
+	}
+
+	var unresolvedText strings.Builder
+	for _, ent := range planInput.UnresolvedEntries {
+		fmt.Fprintf(&unresolvedText, "- %s [%s/%s]: %s\n", ent.Code, ent.Severity, ent.State, ent.Title)
+	}
+
+	var verifyText strings.Builder
+	for _, vi := range planInput.OpenVerifications {
+		fmt.Fprintf(&verifyText, "- %s [%s, due=%s, owner=%s]: %s\n", vi.Code, vi.Status, vi.DueStage, vi.OwnerRole, vi.FactNeeded)
 	}
 
 	// 若需求绑定了代码仓库，附带目标分支顶层目录树辅助切片规划
@@ -197,23 +209,39 @@ func (s *Service) RunAIPlanStream(ctx context.Context, reqID string, onEvent fun
 		}
 	}
 
-	emit(PlanProgressEvent{Stage: "llm", Message: fmt.Sprintf("正在调用 %s 拆解无环垂直切片计划…", cfg.Model)})
+	emit(PlanProgressEvent{Stage: "llm", Message: fmt.Sprintf("正在调用 %s 拆解无环垂直切片计划（风险档位：%s）…", cfg.Model, planInput.RiskLevel)})
 
-	sysPrompt := `你是 DevHub 资深技术架构师。请基于给定的「需求规格文档」「待覆盖变更点」以及可选的「仓库文件列表」，拆解出 3~8 个可独立交付与验证的垂直实施切片（impl_task）。
+	verifyRule := `1. 每个切片必须有清晰的标题、角色（owner_role）、简要说明（description）、合理的前置依赖（depends_on 写前置切片的 id 如 t_01，严禁成环）与适配项目实际技术栈的验证步骤或命令（verify_cmd，切勿假设特定语言或硬编码无关测试框架）；`
+	if planInput.RiskLevel == model.RiskLight {
+		verifyRule = `1. 当前需求为轻量模式（risk_level=light）：每个切片需有清晰的标题、角色（owner_role）、简要说明（description）和无环依赖（depends_on）；允许非代码/人工核验步骤（verify_cmd 可填写人工验收步骤或留空，禁止强行编造无关自动化测试命令）；`
+	}
+
+	sysPrompt := fmt.Sprintf(`你是 DevHub 资深技术架构师。请严格基于已确认（confirmed）的规格与设计块、结构化变更点、AC 锚点以及可选的仓库文件列表，拆解出 3~8 个可独立交付与验证的垂直实施切片（impl_task）。
 要求：
-1. 每个切片必须有清晰的标题（注明后端/前端/测试方向）、可执行的验证命令（verify_cmd）和合理的前置依赖（depends_on 写前置切片的 id 如 t_01，严禁成环）；
-2. 尽量覆盖所有待覆盖的变更点（cp_refs）；
-3. 仅输出一个合法的 JSON 对象（不要用 markdown 代码块包裹）：
+%s
+2. 严禁把「未决澄清条目」或「待核实事项」当作已确认事实；若某切片受未决/待核实项影响，请在 description 中显式注明风险与前置核实要求；
+3. cp_refs 只能填写给定变更点列表中的 code（或 id），尽量覆盖所有非 reuse 变更点；ac_refs 只能填写给定 AC 锚点列表中真实存在的 anchor（严禁臆造）；
+4. 仅输出一个合法的 JSON 对象（不要用 markdown 代码块包裹）：
 {
   "summary": "切片规划摘要",
   "tasks": [
-    {"seq":1,"title":"[后端] 实现订单幂等扣款接口","slice_type":"vertical","ac_refs":["ac.1"],"cp_refs":[],"depends_on":[],"verify_cmd":"go test ./internal/module/order/...","freedom":"constrained"}
+    {"code":"T1","seq":1,"title":"[后端] 实现核心业务逻辑","slice_type":"vertical","owner_role":"be","description":"完成核心接口与单元测试","ac_refs":[],"cp_refs":[],"depends_on":[],"verify_cmd":"执行对应模块测试或接口验收步骤","freedom":"constrained"}
   ]
-}`
+}`, verifyRule)
 
-	userPrompt := fmt.Sprintf("需求：%s · %s\n\n=== 规格文档 ===\n%s", reqObj.Key, reqObj.Title, specText.String())
+	userPrompt := fmt.Sprintf("需求：%s · %s（风险档位：%s，当前阶段：%s）\n\n=== 已确认规格与设计块（confirmed） ===\n%s",
+		planInput.ReqKey, planInput.ReqTitle, planInput.RiskLevel, planInput.CurrentStage, specText.String())
+	if len(planInput.ACAnchors) > 0 {
+		userPrompt += "\n=== 可用 AC 锚点（ac_refs 白名单） ===\n" + strings.Join(planInput.ACAnchors, ", ") + "\n"
+	}
 	if cpText.Len() > 0 {
-		userPrompt += "\n=== 待覆盖代码变更点 ===\n" + cpText.String()
+		userPrompt += "\n=== 结构化代码变更点（cp_refs 白名单） ===\n" + cpText.String()
+	}
+	if unresolvedText.Len() > 0 {
+		userPrompt += "\n=== 未决澄清条目（不可当成已确认事实，请显式标注风险） ===\n" + unresolvedText.String()
+	}
+	if verifyText.Len() > 0 {
+		userPrompt += "\n=== 待核实事项（尚未核实，请勿臆测结论） ===\n" + verifyText.String()
 	}
 	if repoFiles != "" {
 		userPrompt += "\n=== 目标分支文件列表 ===\n" + repoFiles
@@ -224,7 +252,7 @@ func (s *Service) RunAIPlanStream(ctx context.Context, reqID string, onEvent fun
 		return nil, errors.BadRequest(fmt.Sprintf("调用大模型失败: %v", err))
 	}
 
-	emit(PlanProgressEvent{Stage: "saving", Message: "正在校验无环依赖并保存切片计划…"})
+	emit(PlanProgressEvent{Stage: "saving", Message: "正在校验引用归属、无环依赖并保存切片计划…"})
 
 	sJSON := strings.TrimSpace(rawResp)
 	if idx := strings.Index(sJSON, "{"); idx >= 0 {
@@ -258,17 +286,24 @@ func (s *Service) RunAIPlanStream(ctx context.Context, reqID string, onEvent fun
 		if freedom != "free" && freedom != "constrained" {
 			freedom = "constrained"
 		}
+		code := strings.TrimSpace(item.Code)
+		if code == "" {
+			code = fmt.Sprintf("T%d", seq)
+		}
 		tasks = append(tasks, ImplTask{
-			ID:        fmt.Sprintf("t_%02d", seq),
-			Seq:       seq,
-			Title:     strings.TrimSpace(item.Title),
-			SliceType: sliceType,
-			ACRefs:    acJSON,
-			CPRefs:    cpJSON,
-			DependsOn: depJSON,
-			VerifyCmd: strings.TrimSpace(item.VerifyCmd),
-			Freedom:   freedom,
-			State:     "planned",
+			ID:          fmt.Sprintf("t_%02d", seq),
+			Code:        code,
+			Seq:         seq,
+			Title:       strings.TrimSpace(item.Title),
+			SliceType:   sliceType,
+			OwnerRole:   strings.TrimSpace(item.OwnerRole),
+			Description: strings.TrimSpace(item.Description),
+			ACRefs:      acJSON,
+			CPRefs:      cpJSON,
+			DependsOn:   depJSON,
+			VerifyCmd:   strings.TrimSpace(item.VerifyCmd),
+			Freedom:     freedom,
+			State:       "planned",
 		})
 	}
 
