@@ -66,6 +66,33 @@ const (
 	CoverageUnchecked  = "unchecked"
 )
 
+// 增量复审候选目标类型与动作枚举。
+const (
+	CandidateTargetEntry          = "entry"
+	CandidateTargetVerification   = "verification"
+	CandidateTargetSourceCoverage = "source_coverage"
+	CandidateTargetChangePoint    = "change_point"
+	CandidateTargetAcceptance     = "acceptance"
+	CandidateTargetAssumption     = "assumption"
+
+	CandidateActionKeep         = "keep"
+	CandidateActionRevise       = "revise"
+	CandidateActionDismiss      = "dismiss"
+	CandidateActionReviewNeeded = "review_needed"
+	CandidateActionAdd          = "add"
+
+	BatchStatusDraft    = "draft"
+	BatchStatusPartial  = "partial"
+	BatchStatusMerged   = "merged"
+	BatchStatusArchived = "archived"
+
+	MergeStatusPending  = "pending"
+	MergeStatusMerged   = "merged"
+	MergeStatusSkipped  = "skipped"
+	MergeStatusConflict = "conflict"
+	MergeStatusFailed   = "failed"
+)
+
 // APIToken 个人访问令牌（dh_api_token）。
 type APIToken struct {
 	ID         string     `gorm:"column:id;primaryKey" json:"id"`
@@ -125,9 +152,10 @@ type Req struct {
 	VersionMinor int       `gorm:"column:version_minor;not null" json:"version_minor"`
 	TargetRepoID string    `gorm:"column:target_repo_id;not null;default:''" json:"target_repo_id,omitempty"`
 	TargetBranch string    `gorm:"column:target_branch;not null;default:''" json:"target_branch,omitempty"`
-	RiskLevel    string    `gorm:"column:risk_level;not null;default:'standard'" json:"risk_level"`
-	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt    time.Time `gorm:"column:updated_at" json:"updated_at"`
+	RiskLevel    string     `gorm:"column:risk_level;not null;default:'standard'" json:"risk_level"`
+	ArchivedAt   *time.Time `gorm:"column:archived_at" json:"archived_at,omitempty"`
+	CreatedAt    time.Time  `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt    time.Time  `gorm:"column:updated_at" json:"updated_at"`
 }
 
 func (Req) TableName() string { return "dh_req" }
@@ -247,3 +275,66 @@ type SourceCoverage struct {
 }
 
 func (SourceCoverage) TableName() string { return "dh_source_coverage" }
+
+// ReviewBatch 单需求增量复审批次（dh_review_batch）。
+type ReviewBatch struct {
+	ID               string          `gorm:"column:id;primaryKey" json:"id"`
+	ReqID            string          `gorm:"column:req_id;not null" json:"req_id"`
+	ReqVersion       string          `gorm:"column:req_version;not null;default:''" json:"req_version"`
+	TriggerReasons   json.RawMessage `gorm:"column:trigger_reasons;type:jsonb;default:'[]'" json:"trigger_reasons"`
+	PRDHash          string          `gorm:"column:prd_hash;not null;default:''" json:"prd_hash"`
+	SkillVersion     string          `gorm:"column:skill_version;not null;default:''" json:"skill_version"`
+	CodeCommit       string          `gorm:"column:code_commit;not null;default:''" json:"code_commit"`
+	IdempotencyKey   string          `gorm:"column:idempotency_key;not null;default:''" json:"idempotency_key,omitempty"`
+	Status           string          `gorm:"column:status;not null;default:'draft'" json:"status"`
+	Summary          json.RawMessage `gorm:"column:summary;type:jsonb;default:'{}'" json:"summary"`
+	UncheckedSources json.RawMessage `gorm:"column:unchecked_sources;type:jsonb;default:'[]'" json:"unchecked_sources"`
+	CreatedBy        string          `gorm:"column:created_by;not null;default:''" json:"created_by"`
+	ActorKind        string          `gorm:"column:actor_kind;not null;default:'human'" json:"actor_kind"`
+	ReviewedAt       time.Time       `gorm:"column:reviewed_at" json:"reviewed_at"`
+	MergedAt         *time.Time      `gorm:"column:merged_at" json:"merged_at,omitempty"`
+	MergedBy         string          `gorm:"column:merged_by;not null;default:''" json:"merged_by,omitempty"`
+	CreatedAt        time.Time       `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt        time.Time       `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (ReviewBatch) TableName() string { return "dh_review_batch" }
+
+// ReviewCandidate 多成果统一复审差异候选条目（dh_review_candidate）。
+type ReviewCandidate struct {
+	ID             string          `gorm:"column:id;primaryKey" json:"id"`
+	BatchID        string          `gorm:"column:batch_id;not null" json:"batch_id"`
+	ReqID          string          `gorm:"column:req_id;not null" json:"req_id"`
+	TargetType     string          `gorm:"column:target_type;not null" json:"target_type"`
+	Action         string          `gorm:"column:action;not null" json:"action"`
+	TargetID       string          `gorm:"column:target_id;not null;default:''" json:"target_id,omitempty"`
+	TargetCode     string          `gorm:"column:target_code;not null;default:''" json:"target_code,omitempty"`
+	ExpectRev      int             `gorm:"column:expect_rev;not null;default:0" json:"expect_rev"`
+	Title          string          `gorm:"column:title;not null;default:''" json:"title"`
+	Evidence       string          `gorm:"column:evidence;not null;default:''" json:"evidence,omitempty"`
+	Reason         string          `gorm:"column:reason;not null;default:''" json:"reason,omitempty"`
+	BeforeSnapshot json.RawMessage `gorm:"column:before_snapshot;type:jsonb;default:'{}'" json:"before_snapshot"`
+	AfterPayload   json.RawMessage `gorm:"column:after_payload;type:jsonb;default:'{}'" json:"after_payload"`
+	OwnerRole      string          `gorm:"column:owner_role;not null;default:'product'" json:"owner_role"`
+	DueStage       string          `gorm:"column:due_stage;not null;default:'s2_freeze'" json:"due_stage"`
+	ImpactSummary  string          `gorm:"column:impact_summary;not null;default:''" json:"impact_summary,omitempty"`
+	MergeStatus    string          `gorm:"column:merge_status;not null;default:'pending'" json:"merge_status"`
+	MergedTargetID string          `gorm:"column:merged_target_id;not null;default:''" json:"merged_target_id,omitempty"`
+	MergeMessage   string          `gorm:"column:merge_message;not null;default:''" json:"merge_message,omitempty"`
+	CreatedAt      time.Time       `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt      time.Time       `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (ReviewCandidate) TableName() string { return "dh_review_candidate" }
+
+// IdempotencyReceipt 写操作幂等回执（dh_idempotency_receipt）。
+type IdempotencyReceipt struct {
+	ReqID          string          `gorm:"column:req_id;primaryKey" json:"req_id"`
+	Scope          string          `gorm:"column:scope;primaryKey" json:"scope"`
+	IdempotencyKey string          `gorm:"column:idempotency_key;primaryKey" json:"idempotency_key"`
+	ResponseJSON   json.RawMessage `gorm:"column:response_json;type:jsonb;default:'{}'" json:"response_json"`
+	CreatedBy      string          `gorm:"column:created_by;not null;default:''" json:"created_by"`
+	CreatedAt      time.Time       `gorm:"column:created_at" json:"created_at"`
+}
+
+func (IdempotencyReceipt) TableName() string { return "dh_idempotency_receipt" }
