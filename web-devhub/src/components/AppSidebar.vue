@@ -59,8 +59,18 @@
               {{ stageLabel(activeReq.current_stage) }}
             </span>
           </div>
-          <div class="text-[12.5px] font-medium truncate" :title="activeReq.title">
-            {{ activeReq.title }}
+          <div class="flex items-center justify-between gap-1">
+            <div class="text-[12.5px] font-medium truncate" :title="activeReq.title">
+              {{ activeReq.title }}
+            </div>
+            <button
+              type="button"
+              class="dh-btn dh-btn--ghost px-1 h-5 shrink-0"
+              title="修改需求编号与名称"
+              @click="openSidebarRename"
+            >
+              <Pencil :size="11.5" />
+            </button>
           </div>
           <div class="grid grid-cols-8 gap-0.5 mt-1">
             <span
@@ -109,20 +119,29 @@
         <div class="px-2.5 text-[11px] font-semibold uppercase tracking-wider" style="color: var(--ink-4)">
           最近需求
         </div>
-        <router-link
+        <div
           v-for="r in app.reqs.slice(0, 6)"
           :key="r.id"
-          :to="`/reqs/${r.id}/prd`"
-          class="nav-item"
+          class="recent-req-row"
           :class="{ 'is-active': r.id === activeReqId }"
         >
-          <span
-            class="w-1.5 h-1.5 rounded-full shrink-0"
-            :style="{ background: (r.residual_count || 0) > 0 ? 'var(--dot-open)' : 'var(--dot-ok)' }"
-          />
-          <span class="mono text-[11px] shrink-0" style="color: var(--ink-3)">{{ r.key }}</span>
-          <span class="truncate text-[12.5px]">{{ r.title }}</span>
-        </router-link>
+          <router-link :to="`/reqs/${r.id}/prd`" class="recent-req-link">
+            <span
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+              :style="{ background: (r.residual_count || 0) > 0 ? 'var(--dot-open)' : 'var(--dot-ok)' }"
+            />
+            <span class="mono text-[11px] shrink-0" style="color: var(--ink-3)">{{ r.key }}</span>
+            <span class="truncate text-[12.5px]">{{ r.title }}</span>
+          </router-link>
+          <button
+            type="button"
+            class="recent-del-btn"
+            title="删除该需求"
+            @click.prevent.stop="openSidebarDelete(r)"
+          >
+            <Trash2 :size="12" />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -201,12 +220,53 @@
         </div>
       </div>
     </div>
+
+    <UiDialog :open="renameOpen" title="修改需求信息" @update:open="renameOpen = $event">
+      <form class="flex flex-col gap-3.5" @submit.prevent="confirmSidebarRename">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求编号 (key)</label>
+          <input v-model="renameForm.key" class="dh-input mono" placeholder="如 REQ-001" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求名称</label>
+          <input v-model="renameForm.title" class="dh-input" placeholder="输入清晰的需求标题" autofocus />
+        </div>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="renameOpen = false">取消</button>
+          <button type="submit" class="dh-btn dh-btn--primary" :disabled="renaming || !renameForm.title.trim()">
+            {{ renaming ? '保存中…' : '保存修改' }}
+          </button>
+        </div>
+      </form>
+    </UiDialog>
+
+    <UiDialog :open="Boolean(deleteTarget)" title="确认删除需求" @update:open="ifCloseDelete">
+      <div class="flex flex-col gap-3.5">
+        <p class="text-[13px] leading-relaxed" style="color: var(--ink-2)">
+          确定要删除需求
+          <span class="mono font-semibold" style="color: var(--ink)">{{ deleteTarget?.key }}</span>
+          <strong style="color: var(--ink)">「{{ deleteTarget?.title }}」</strong>
+          吗？该需求的文档、澄清条目、产物与关联图片将被一并移除且不可恢复。
+        </p>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="deleteTarget = null">取消</button>
+          <button
+            type="button"
+            class="dh-btn dh-btn--danger"
+            :disabled="deleting"
+            @click="confirmSidebarDelete"
+          >
+            {{ deleting ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </div>
+    </UiDialog>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import {
   Activity,
   BookOpen,
@@ -221,23 +281,86 @@ import {
   MessageSquareText,
   Monitor,
   Moon,
+  Pencil,
   Settings,
   ShieldCheck,
-  Sparkles,
   SquarePen,
   Sun,
   Terminal,
+  Trash2,
 } from 'lucide-vue-next';
-import { STAGES } from '@/api/devhub';
+import { devhubApi, STAGES, type ReqSummary } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
+import UiDialog from '@/components/ui/UiDialog.vue';
 
 const emit = defineEmits<{ (e: 'open-gate'): void }>();
 
 const route = useRoute();
+const router = useRouter();
 const app = useAppStore();
 
 const activeReqId = computed(() => (route.params.reqId ? String(route.params.reqId) : ''));
 const activeReq = computed(() => (activeReqId.value ? app.getReqById(activeReqId.value) : undefined));
+
+const renameOpen = ref(false);
+const renaming = ref(false);
+const renameForm = reactive({ key: '', title: '' });
+
+function openSidebarRename() {
+  if (!activeReq.value) return;
+  renameForm.key = activeReq.value.key;
+  renameForm.title = activeReq.value.title;
+  renameOpen.value = true;
+}
+
+async function confirmSidebarRename() {
+  if (!activeReq.value || !renameForm.title.trim()) return;
+  renaming.value = true;
+  try {
+    await devhubApi.updateReq(activeReq.value.id, {
+      key: renameForm.key.trim(),
+      title: renameForm.title.trim(),
+    });
+    renameOpen.value = false;
+    app.notify('需求信息已更新');
+    await app.refreshReqs();
+  } catch (e: any) {
+    app.notify(e?.message || '更新失败', 'danger');
+  } finally {
+    renaming.value = false;
+  }
+}
+
+const deleteTarget = ref<ReqSummary | null>(null);
+const deleting = ref(false);
+
+function openSidebarDelete(r: ReqSummary) {
+  deleteTarget.value = r;
+}
+
+function ifCloseDelete(open: boolean) {
+  if (!open) deleteTarget.value = null;
+}
+
+async function confirmSidebarDelete() {
+  const target = deleteTarget.value;
+  if (!target) return;
+  deleting.value = true;
+  try {
+    await devhubApi.deleteReq(target.id);
+    const wasActive = activeReqId.value === target.id;
+    deleteTarget.value = null;
+    app.notify(`已删除需求 ${target.key}`);
+    await app.refreshReqs();
+    if (wasActive) {
+      await router.replace('/');
+    }
+  } catch (e: any) {
+    app.notify(e?.message || '删除失败', 'danger');
+  } finally {
+    deleting.value = false;
+  }
+}
 
 const adminUrl = computed(() => `${window.location.protocol}//${window.location.hostname}:13001`);
 const schemeLabel = computed(() =>
@@ -322,5 +445,57 @@ function copySkillCmd() {
   color: var(--ink);
   font-weight: 600;
   box-shadow: var(--shadow-pill);
+}
+.recent-req-row {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  transition: background var(--motion), color var(--motion);
+  padding-right: 4px;
+}
+.recent-req-row:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.recent-req-row.is-active {
+  background: var(--surface-0);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-pill);
+}
+.recent-req-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 6px 0 10px;
+  font-size: 13px;
+}
+.recent-del-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--ink-4);
+  cursor: pointer;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity var(--motion), background var(--motion), color var(--motion);
+}
+.recent-req-row:hover .recent-del-btn,
+.recent-del-btn:focus-visible {
+  opacity: 1;
+}
+.recent-del-btn:hover {
+  background: color-mix(in srgb, var(--dot-danger) 14%, transparent);
+  color: var(--dot-danger);
 }
 </style>

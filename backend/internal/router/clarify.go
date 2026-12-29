@@ -14,6 +14,13 @@ func NewClarifyRoutes(h *clarify.Handler) *ClarifyRoutes {
 	return &ClarifyRoutes{h: h}
 }
 
+func (r *ClarifyRoutes) RegisterPublic(public gorp.Router) {
+	if r == nil || r.h == nil {
+		return
+	}
+	public.GET("/devhub/reqs/:id/assets/*filepath", r.h.ServeAsset)
+}
+
 func (r *ClarifyRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	if r == nil || r.h == nil {
 		return
@@ -28,6 +35,10 @@ func (r *ClarifyRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.POST("/devhub/reqs/:id/target", r.h.UpdateReqTarget)
 	adminAuth.POST("/devhub/reqs/:id/ai-audit", r.h.RunAIAudit)
 	adminAuth.POST("/devhub/reqs/:id/ai-audit/stream", r.h.RunAIAuditStream)
+	adminAuth.POST("/devhub/reqs/:id/assets", r.h.UploadAssets)
+	adminAuth.POST("/devhub/reqs/:id/assets/import-zip", r.h.ImportZip)
+	adminAuth.POST("/devhub/reqs/:id/assets/import-doc", r.h.ImportDoc)
+	adminAuth.GET("/devhub/reqs/:id/assets-list", r.h.ListAssets)
 	adminAuth.GET("/devhub/reqs/:id/entries", r.h.ListEntries)
 	adminAuth.GET("/devhub/reqs/:id/assumptions", r.h.ListAssumptions)
 	adminAuth.GET("/devhub/reqs/:id/change-points", r.h.ListChangePoints)

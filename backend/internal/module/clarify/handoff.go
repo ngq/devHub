@@ -13,16 +13,21 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// UpdateReq 更新需求标题或编号。
-func (s *Service) UpdateReq(ctx context.Context, reqID, title string) (*model.Req, error) {
+// UpdateReq 更新需求标题与可选编号（key）。
+func (s *Service) UpdateReq(ctx context.Context, reqID, key, title string) (*model.Req, error) {
 	title = strings.TrimSpace(title)
+	key = strings.TrimSpace(key)
 	if title == "" {
 		return nil, pkgerr.BadRequest("需求标题不能为空")
 	}
-	if err := s.store.data.DB(ctx).Model(&model.Req{}).Where("id = ?", reqID).Updates(map[string]any{
+	updates := map[string]any{
 		"title":      title,
 		"updated_at": time.Now().UTC(),
-	}).Error; err != nil {
+	}
+	if key != "" {
+		updates["key"] = key
+	}
+	if err := s.store.data.DB(ctx).Model(&model.Req{}).Where("id = ?", reqID).Updates(updates).Error; err != nil {
 		return nil, pkgerr.InternalError(fmt.Sprintf("更新需求失败: %v", err))
 	}
 	return s.store.GetReq(ctx, reqID)

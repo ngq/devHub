@@ -117,6 +117,21 @@ export interface ChangePoint {
   cost_if_wrong: string;
 }
 
+export interface AssetItem {
+  rel_path: string;
+  url: string;
+  size: number;
+  content_type?: string;
+  is_image: boolean;
+}
+
+export interface ImportZipResult {
+  markdown: string;
+  md_filename: string;
+  asset_count: number;
+  assets: AssetItem[];
+}
+
 export interface Assumption {
   id: string;
   req_id: string;
@@ -265,7 +280,11 @@ export const devhubApi = {
     }>(`/devhub/repos/${repoId}/file`, params),
   getLLMConfig: () => http.get<LLMConfig>('/devhub/llm-config'),
   saveLLMConfig: (payload: LLMConfig) => http.post<LLMConfig>('/devhub/llm-config', payload),
-  updateReq: (reqId: string, title: string) => http.post<ReqSummary>(`/devhub/reqs/${reqId}/update`, { title }),
+  updateReq: (reqId: string, payload: string | { title: string; key?: string }) =>
+    http.post<ReqSummary>(
+      `/devhub/reqs/${reqId}/update`,
+      typeof payload === 'string' ? { title: payload } : payload,
+    ),
   deleteReq: (reqId: string) => http.post<{ deleted: boolean }>(`/devhub/reqs/${reqId}/delete`),
   applyClarifications: (reqId: string, use_ai = false) =>
     http.post<{ ok: boolean; artifact_id: string; anchor: string; applied_count: number; used_ai: boolean }>(
@@ -308,6 +327,26 @@ export const devhubApi = {
     http.post(`/devhub/reqs/${reqId}/clarify/batch`, payload),
   listAssumptions: (reqId: string) => http.get<{ items: Assumption[] }>(`/devhub/reqs/${reqId}/assumptions`),
   listChangePoints: (reqId: string) => http.get<{ items: ChangePoint[] }>(`/devhub/reqs/${reqId}/change-points`),
+
+  listReqAssets: (reqId: string) => http.get<{ items: AssetItem[] }>(`/devhub/reqs/${reqId}/assets-list`),
+  uploadReqAssets: (reqId: string, entries: Array<{ file: File; relPath?: string }>) => {
+    const fd = new FormData();
+    for (const item of entries) {
+      fd.append('files', item.file, item.file.name);
+      fd.append('paths', item.relPath || '');
+    }
+    return http.upload<{ items: AssetItem[] }>(`/devhub/reqs/${reqId}/assets`, fd);
+  },
+  importReqZip: (reqId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return http.upload<ImportZipResult>(`/devhub/reqs/${reqId}/assets/import-zip`, fd);
+  },
+  importReqDoc: (reqId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return http.upload<ImportZipResult>(`/devhub/reqs/${reqId}/assets/import-doc`, fd);
+  },
   updateAssumptionStatus: (id: string, status: Assumption['status']) =>
     http.post(`/devhub/assumptions/${id}/status`, { status }),
 

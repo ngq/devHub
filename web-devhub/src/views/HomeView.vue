@@ -239,6 +239,43 @@
         </div>
       </div>
     </UiDialog>
+
+    <!-- Rename Requirement Dialog -->
+    <UiDialog :open="renameOpen" title="修改需求信息" @update:open="renameOpen = $event">
+      <form class="flex flex-col gap-3.5" @submit.prevent="confirmRename">
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求编号 (key)</label>
+          <input v-model="renameForm.key" class="dh-input mono" placeholder="如 REQ-001" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求名称</label>
+          <input v-model="renameForm.title" class="dh-input" placeholder="输入清晰的需求标题" autofocus />
+        </div>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="renameOpen = false">取消</button>
+          <button type="submit" class="dh-btn dh-btn--primary" :disabled="renaming || !renameForm.title.trim()">
+            {{ renaming ? '保存中…' : '保存修改' }}
+          </button>
+        </div>
+      </form>
+    </UiDialog>
+
+    <!-- Delete Requirement Confirm Dialog -->
+    <UiDialog :open="deleteOpen" title="确认删除需求" @update:open="deleteOpen = $event">
+      <div class="flex flex-col gap-3.5">
+        <p class="m-0 text-[13px] leading-relaxed" style="color: var(--ink-2)">
+          确定要删除需求
+          <strong style="color: var(--ink)">「{{ deleteTarget?.key }} · {{ deleteTarget?.title }}」</strong>
+          及其关联的澄清条目、规格文档与实施计划吗？此操作不可恢复。
+        </p>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="deleteOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--danger" :disabled="deleting" @click="confirmDelete">
+            {{ deleting ? '删除中…' : '确认删除' }}
+          </button>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
@@ -264,6 +301,14 @@ function hideGuide() {
 const createOpen = ref(false);
 const creating = ref(false);
 const newReq = reactive({ workspace_id: app.activeWorkspaceId || '', key: '', title: '', prd_md: '' });
+
+const renameOpen = ref(false);
+const renaming = ref(false);
+const renameForm = reactive({ id: '', key: '', title: '' });
+
+const deleteOpen = ref(false);
+const deleting = ref(false);
+const deleteTarget = ref<{ id: string; key: string; title: string } | null>(null);
 
 watch(
   () => app.workspaces,
@@ -297,26 +342,50 @@ function stageLabel(key: string) {
   return STAGES.find((s) => s.key === key)?.label || key;
 }
 
-async function renameReq(r: { id: string; title: string }) {
-  const next = window.prompt('修改需求标题：', r.title);
-  if (!next || !next.trim() || next.trim() === r.title) return;
+function renameReq(r: { id: string; key: string; title: string }) {
+  renameForm.id = r.id;
+  renameForm.key = r.key;
+  renameForm.title = r.title;
+  renameOpen.value = true;
+}
+
+async function confirmRename() {
+  if (!renameForm.id || !renameForm.title.trim()) return;
+  renaming.value = true;
   try {
-    await devhubApi.updateReq(r.id, next.trim());
-    app.notify('需求标题已更新');
+    await devhubApi.updateReq(renameForm.id, {
+      key: renameForm.key.trim(),
+      title: renameForm.title.trim(),
+    });
+    renameOpen.value = false;
+    app.notify('需求信息已更新');
     await app.refreshReqs();
   } catch (e: any) {
     app.notify(e?.message || '更新失败', 'danger');
+  } finally {
+    renaming.value = false;
   }
 }
 
-async function removeReq(r: { id: string; key: string; title: string }) {
-  if (!window.confirm(`确认删除需求「${r.key} · ${r.title}」及其关联澄清与产物？此操作不可恢复。`)) return;
+function removeReq(r: { id: string; key: string; title: string }) {
+  deleteTarget.value = r;
+  deleteOpen.value = true;
+}
+
+async function confirmDelete() {
+  if (!deleteTarget.value) return;
+  deleting.value = true;
   try {
-    await devhubApi.deleteReq(r.id);
-    app.notify(`已删除需求 ${r.key}`);
+    const target = deleteTarget.value;
+    await devhubApi.deleteReq(target.id);
+    deleteOpen.value = false;
+    deleteTarget.value = null;
+    app.notify(`已删除需求 ${target.key}`);
     await app.refreshReqs();
   } catch (e: any) {
     app.notify(e?.message || '删除失败', 'danger');
+  } finally {
+    deleting.value = false;
   }
 }
 

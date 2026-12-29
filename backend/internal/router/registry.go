@@ -79,13 +79,16 @@ func (r *RouteRegistry) Register(root gorp.Router, mode ServerMode, mw Middlewar
 	}
 	v1 := root.Group("/api/v1")
 
-	// 1. public：无需鉴权公开接口（初始化引导、登录、刷新令牌、验证码）
+	// 1. public：无需鉴权公开接口（初始化引导、登录、刷新令牌、验证码、需求附件静态读取）
 	public := v1
 	if r.Setup != nil {
 		r.Setup.RegisterPublic(public)
 	}
 	if r.IAM != nil {
 		r.IAM.RegisterPublic(public)
+	}
+	if r.Clarify != nil {
+		r.Clarify.RegisterPublic(public)
 	}
 
 	// 2. shared：跨端共享认证路由预留隔离树

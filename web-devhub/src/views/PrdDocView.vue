@@ -92,10 +92,12 @@
         <SmartDocEditor
           ref="docEditorRef"
           v-model="prdText"
+          :req-id="reqId"
           show-template
           borderless
           :min-height="460"
           @update:model-value="dirty = true"
+          @assets-uploaded="saveDoc"
         />
       </div>
     </div>
@@ -237,7 +239,7 @@ const outline = computed(() => {
   const list: Array<{ level: number; text: string }> = [];
   for (const line of prdText.value.split('\n')) {
     const m = line.match(/^(#{1,3})\s+(.+)$/);
-    if (m) list.push({ level: m[1].length, text: m[2].replace(/\*\*/g, '').trim() });
+    if (m) list.push({ level: m[1].length, text: m[2].replace(/\*\*/g, '').replace(/\\([._-])/g, '$1').trim() });
   }
   return list;
 });

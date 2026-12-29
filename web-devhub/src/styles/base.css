@@ -468,3 +468,11 @@ html, body {
 .tiptap th, .tiptap td { border: 1px solid var(--rule); padding: 8px 12px; min-width: 80px; vertical-align: top; }
 .tiptap th { background: var(--surface-1); font-weight: 600; text-align: left; }
 .tiptap hr { border: none; border-top: 1px solid var(--rule); margin: 1.6em 0; }
+.tiptap img, .dh-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule);
+  margin: 8px 0;
+  cursor: zoom-in;
+}

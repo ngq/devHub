@@ -49,8 +49,9 @@ async function request<T>(
     if (q) url += `?${q}`;
   }
 
+  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
   const headers: Record<string, string> = {};
-  if (options?.body !== undefined) {
+  if (options?.body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
   const token = getToken();
@@ -61,7 +62,12 @@ async function request<T>(
   const res = await fetch(url, {
     method,
     headers,
-    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    body:
+      options?.body === undefined
+        ? undefined
+        : isFormData
+          ? options.body
+          : JSON.stringify(options.body),
   });
 
   if (res.status === 401 && !options?.skipAuth) {
@@ -93,4 +99,5 @@ export const http = {
   get: <T>(path: string, params?: Record<string, any>) => request<T>('GET', path, { params }),
   post: <T>(path: string, body?: any, skipAuth?: boolean) =>
     request<T>('POST', path, { body, skipAuth }),
+  upload: <T>(path: string, formData: FormData) => request<T>('POST', path, { body: formData }),
 };

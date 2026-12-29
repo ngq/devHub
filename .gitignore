@@ -18,6 +18,7 @@
 /web-devhub/node_modules/
 /web-devhub/dist/
 /.env
+/data/
 
 # Editors and operating systems
 .idea/

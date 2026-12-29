@@ -6,7 +6,7 @@
 
 ## 1. 三层质检（`devhub verify <REQ>`）
 
-默认**只读诊断**，不擅自改写已存在条目；逐层输出问题清单：
+默认**只读诊断**，不擅自改写已存在条目。先读 [审阅手册步骤 3A「澄清准入」](./audit.md)。通过 `req_inspect` 和 `artifact_read` 获取全量条目、有效结论与本次对应的原文。若版本不符或证据不全，标明范围和待核实项。
 
 1. **硬校验与机器质检层**：
    - 先调用 `gate_check(req_id, "s1_clarify")` 直接消费服务端返回的 `missing` 与确定性内容质检 `warnings`（含 `OVERLONG_ITEM_TITLE`、`ENGLISH_GROUP_KEY`、`DEFAULT_GROUP_KEY`、`TOO_MANY_QUESTIONS`、`INLINE_SOURCE_REF`、`INLINE_NUMBERED_LIST`、`MATH_SET_SYMBOL`、`PRD_JARGON`、`ESCAPED_NEWLINE`、`MISSING_THREE_PART`、`DENSE_LINE_REFS`）；
@@ -14,11 +14,13 @@
    - 所有 `assumption` 具备 `decision`、`trigger_cond` 与 `cost_if_wrong`；所有 `conflict` 差距项已关联澄清条目；
    - 若已绑定代码接地：调用 `req_inspect(req_id, views=["drift"])` 确认无 `unprobed` 与未验证符号。
 2. **引用真实性层**：
-   - 核对条文中提到的源码路径与符号是否通过 `code_read` / `code_symbol` 实测存在；
+   - 通过 `code_read`、已有符号证据或本地只读核验源码与测试。只读复核不调用会写入证据的 `code_symbol`。未核实处保留标记。
    - 核对原文引用行号与内容是否一致、无越界。
 3. **内容质量层**：
    - 扫描研发黑话（现网/契约/幂等/兜底/在途等）并给出业务平替建议；
-   - 检查是否存在可合并的同根因重复条目或应剔除的水条目。
+   - 按审阅手册步骤 3A 逐条列出「编号 ｜ 已明确、可推导、内部验证、合并、收窄或保留 ｜ 依据 ｜ 理由与去向」。合并写目标编号，收窄写剩余问题。若收窄后只缺事实，列出需补的资料。
+   - 检查选项是否引入原需求没有的业务例外，复查拟移出的资金、权限、合规和不可逆风险。分别汇总各类数量，核对总数。机器质检通过仍须做此层复核。
+   - 只给处置建议，不删除、不改写、不代答、不改状态。区分原本就多问的条目和后来才获答的有效问题。
 
 ---
 
@@ -34,7 +36,7 @@
 ### 歧义阻断铁律
 通读每条待回填条目的完整 `resolutions` 历史与追问评论：
 - 结论清晰、无冲突、改动锚点明确 → **可直接回填**；
-- 结论仍含糊、与既有 `req_spec` 规则冲突、或无法唯一推导出修改内容 → **禁止猜着改！** 保持 `applied = false`，调用 `resolve_add(entry_id, action="comment", conclusion="具体追问文案")` 发回评论区请产品确认。
+- 结论含糊、与有效规则冲突或无法唯一推导出修改内容时，保持 `applied = false`，不得猜测回填。先按 [审阅手册步骤 3A](./audit.md) 查证。缺资料或技术锚点时先核实。确需业务决定且没有同一待回复问题时，才用 `resolve_add(entry_id, action="comment", conclusion="剩余的具体问题")` 追问。
 
 ### 先回填自检、最后落回执（时序铁律）
 1. 调用 `artifact_read(req_id, kind="req_spec")` 读取当前 `req_spec` 块及各块 `rev`。

@@ -381,6 +381,7 @@
             <MarkdownView
               v-if="renderedBodyMd"
               :content="renderedBodyMd"
+              :req-id="reqId"
             />
             <p v-else-if="!candidateOptions.length" class="m-0 text-[13px]" style="color: var(--ink-3)">
               （暂无详细正文描述，可在下方补充讨论或决议）
@@ -403,10 +404,24 @@
                   关联差距/冲突 {{ relatedChangePoints.length }} 项
                 </span>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <span v-if="prdExcerpt.items.length" class="text-[11px] hidden sm:inline" style="color: var(--ink-4)">
                   悬停行首点击 + 添加行内评论
                 </span>
+                <label
+                  class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer"
+                  title="一键上传含图片的 .zip 导出包或 Word (.docx) 文档"
+                >
+                  <span>{{ importingAssets ? '上传中…' : '导入 .zip / .docx' }}</span>
+                  <input type="file" accept=".zip,.docx" class="hidden" @change="onImportZipInClarify" />
+                </label>
+                <label
+                  class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer"
+                  title="选择本地图片目录（如 图片和附件/）批量上传"
+                >
+                  <span>传图片目录</span>
+                  <input type="file" multiple webkitdirectory class="hidden" @change="onUploadImageFolderInClarify" />
+                </label>
                 <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="openPrdDrawer">
                   {{ prdSourceText ? '编辑 / 查看 PRD' : '上传 PRD 原文' }}
                 </button>
@@ -505,7 +520,31 @@
                           {{ ln.num }}
                         </span>
                         <div class="flex-1 min-w-0 pr-3 py-0.5 whitespace-pre-wrap break-words font-sans" style="color: var(--ink-1)">
-                          {{ ln.text || ' ' }}
+                          <div>{{ ln.text || ' ' }}</div>
+                          <div
+                            v-if="lineImages(ln.text).length"
+                            class="flex flex-wrap gap-2 mt-1.5 mb-1"
+                          >
+                            <button
+                              v-for="(img, imgIdx) in lineImages(ln.text)"
+                              :key="`${ln.num}-${imgIdx}`"
+                              type="button"
+                              class="group/img p-1 rounded border flex flex-col items-start gap-1 cursor-zoom-in text-left bg-transparent"
+                              style="border-color: var(--rule); background: var(--surface-0)"
+                              :title="`点击全屏放大查看：${img.rawPath}`"
+                              @click="openLightbox(img.url, img.alt || img.rawPath)"
+                            >
+                              <img
+                                :src="img.url"
+                                :alt="img.alt"
+                                loading="lazy"
+                                class="max-h-[120px] max-w-[240px] object-contain rounded"
+                              />
+                              <span class="mono text-[10.5px] max-w-[220px] truncate" style="color: var(--ink-3)">
+                                {{ img.alt || img.rawPath }}
+                              </span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -540,11 +579,17 @@
               style="background: var(--surface-1); border: 1px dashed var(--rule); color: var(--ink-3)"
             >
               <span>
-                尚未在 DevHub 保存本需求的 PRD 原文（<code class="mono">req_spec #raw_prd</code>）；上传后将按条目引用的行号（如 <code class="mono">:76</code>、<code class="mono">:113</code>）自动高亮展示上下文对照。
+                尚未在 DevHub 保存本需求的 PRD 原文（<code class="mono">req_spec #raw_prd</code>）；上传后将按条目引用的行号（如 <code class="mono">:76</code>、<code class="mono">:113</code>）自动高亮展示上下文对照与原型图片。
               </span>
-              <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="openPrdDrawer">
-                粘贴 / 导入 PRD 原文
-              </button>
+              <div class="flex items-center gap-1.5">
+                <label class="dh-btn dh-btn--primary dh-btn--sm cursor-pointer">
+                  <span>{{ importingAssets ? '导入中…' : '一键导入 .zip / .docx' }}</span>
+                  <input type="file" accept=".zip,.docx" class="hidden" @change="onImportZipInClarify" />
+                </label>
+                <button type="button" class="dh-btn dh-btn--sm" @click="openPrdDrawer">
+                  粘贴 / 导入 .md
+                </button>
+              </div>
             </div>
           </div>
 
@@ -756,6 +801,36 @@
         </div>
       </div>
     </UiDialog>
+
+    <!-- Fullscreen Image Lightbox -->
+    <Teleport to="body">
+      <div
+        v-if="lightboxSrc"
+        class="fixed inset-0 z-[200] flex items-center justify-center p-6 cursor-zoom-out"
+        style="background: rgba(0, 0, 0, 0.8)"
+        @click="lightboxSrc = ''"
+      >
+        <div class="max-w-[92vw] max-h-[90vh] flex flex-col items-center gap-2.5" @click.stop>
+          <img
+            :src="lightboxSrc"
+            :alt="lightboxAlt"
+            class="max-w-full max-h-[82vh] rounded shadow-2xl object-contain"
+            style="background: #fff"
+          />
+          <div class="flex items-center gap-3 text-[12px] text-white/90">
+            <span class="mono">{{ lightboxAlt }}</span>
+            <a :href="lightboxSrc" target="_blank" rel="noopener" class="underline text-white">新标签打开原图</a>
+            <button
+              type="button"
+              class="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-white border-0 cursor-pointer"
+              @click="lightboxSrc = ''"
+            >
+              关闭 (ESC)
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -775,7 +850,7 @@ import {
 } from 'lucide-vue-next';
 import { devhubApi, type Assumption, type ChangePoint, type EntryState, type Resolution } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
-import { parseEntrySuggestions, type CandidateOption } from '@/utils/markdown';
+import { extractLineImages, parseEntrySuggestions, type CandidateOption } from '@/utils/markdown';
 import { buildPrdExcerptBlocks, type PrdExcerptLine } from '@/utils/prdExcerpt';
 import MarkdownView from '@/components/ui/MarkdownView.vue';
 import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
@@ -792,6 +867,10 @@ const changePoints = ref<ChangePoint[]>([]);
 const prdSourceText = ref('');
 const prdSearchQuery = ref('');
 const expandedPrdGaps = ref<Set<string>>(new Set());
+const importingAssets = ref(false);
+const assetBust = ref(0);
+const lightboxSrc = ref('');
+const lightboxAlt = ref('');
 const resolutions = ref<Resolution[]>([]);
 const loadingEntries = ref(false);
 const selectedEntry = ref<EntryState | null>(null);
@@ -969,6 +1048,77 @@ function resetFilters() {
   severityFilter.value = '';
   appliedFilter.value = '';
   keyword.value = '';
+}
+
+function openLightbox(url: string, alt: string) {
+  lightboxSrc.value = url;
+  lightboxAlt.value = alt;
+}
+
+function lineImages(text: string) {
+  const imgs = extractLineImages(text, reqId.value);
+  if (!assetBust.value) return imgs;
+  return imgs.map((img) => ({
+    ...img,
+    url: img.url.startsWith('/api/') ? `${img.url}${img.url.includes('?') ? '&' : '?'}v=${assetBust.value}` : img.url,
+  }));
+}
+
+async function onImportZipInClarify(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !reqId.value) return;
+  importingAssets.value = true;
+  try {
+    const res = await devhubApi.importReqDoc(reqId.value, file);
+    assetBust.value = Date.now();
+    if (res.markdown) {
+      const ensured = await devhubApi.ensureReqSpec(reqId.value);
+      const detail = await devhubApi.getArtifact(ensured.id);
+      const rawBlock = (detail.blocks || []).find((b) => b.anchor === 'raw_prd');
+      await devhubApi.applyBlocks(ensured.id, [
+        {
+          anchor: 'raw_prd',
+          content_md: res.markdown,
+          origin: 'human',
+          expect_rev: rawBlock?.rev || 0,
+        },
+      ]);
+      prdSourceText.value = res.markdown;
+    }
+    app.notify(`已导入 ${res.md_filename || 'ZIP 压缩包'} 并保存 ${res.asset_count} 个图片/附件`);
+  } catch (err: any) {
+    app.notify(err?.message || '导入 ZIP 失败', 'danger');
+  } finally {
+    importingAssets.value = false;
+  }
+}
+
+async function onUploadImageFolderInClarify(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (!files.length || !reqId.value) return;
+  const allowed = files.filter((f) => /\.(png|jpe?g|gif|webp|bmp|svg|pdf)$/i.test(f.name));
+  if (!allowed.length) {
+    app.notify('所选目录中未找到图片或 PDF 附件', 'danger');
+    return;
+  }
+  importingAssets.value = true;
+  try {
+    const entriesPayload = allowed.map((file) => {
+      const rel = ((file as any).webkitRelativePath as string) || file.name;
+      return { file, relPath: rel };
+    });
+    const res = await devhubApi.uploadReqAssets(reqId.value, entriesPayload);
+    assetBust.value = Date.now();
+    app.notify(`已上传 ${res.items?.length || 0} 个图片/附件，原文图片已刷新`);
+  } catch (err: any) {
+    app.notify(err?.message || '上传图片目录失败', 'danger');
+  } finally {
+    importingAssets.value = false;
+  }
 }
 
 function cpTypeLabel(t: string) {
@@ -1334,6 +1484,10 @@ async function savePrdSource() {
 }
 
 function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && lightboxSrc.value) {
+    lightboxSrc.value = '';
+    return;
+  }
   const tag = (e.target as HTMLElement)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.key === '/') {

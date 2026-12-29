@@ -26,11 +26,11 @@
 
       <div class="flex items-center gap-2">
         <span class="text-[11px] hidden sm:inline" style="color: var(--ink-3)">
-          输入 `# ` / `- ` / `- [ ] ` 即时渲染 · <span class="dh-kbd">⌘S</span> 保存
+          支持导入 `.md` / `.zip(含图)` / Word `.docx` · <span class="dh-kbd">⌘S</span> 保存
         </span>
         <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" :disabled="saving" @click="handleCreate">
           <Save :size="13" />
-          <span>{{ saving ? '创建中…' : '创建并进入需求工作台' }}</span>
+          <span>{{ saving ? '创建并导入中…' : '创建并进入需求工作台' }}</span>
         </button>
       </div>
     </div>
@@ -49,10 +49,13 @@
       <div class="flex-1 min-h-0 flex flex-col">
         <SmartDocEditor
           v-model="form.prd_md"
+          allow-archive-import
           show-template
           borderless
           :min-height="420"
           :allow-fullscreen="false"
+          @file-title-hint="onFileTitleHint"
+          @import-archive="handleArchiveImport"
         />
       </div>
     </div>
@@ -85,6 +88,48 @@ watch(
   },
   { immediate: true },
 );
+
+function onFileTitleHint(suggested: string) {
+  if (!form.title.trim() && suggested.trim()) {
+    form.title = suggested.trim();
+  }
+}
+
+async function handleArchiveImport(file: File) {
+  if (!form.workspace_id || !form.key.trim()) {
+    app.notify('请先选择工作区并填写需求编号', 'danger');
+    return;
+  }
+  const derivedTitle = form.title.trim() || file.name.replace(/\.(zip|docx)$/i, '').trim() || form.key.trim();
+  form.title = derivedTitle;
+  saving.value = true;
+  try {
+    const created = await devhubApi.createReq({
+      workspace_id: form.workspace_id,
+      key: form.key.trim(),
+      title: derivedTitle,
+    });
+    const imported = await devhubApi.importReqDoc(created.id, file);
+    if (imported.markdown?.trim()) {
+      const spec = await devhubApi.ensureReqSpec(created.id);
+      await devhubApi.applyBlocks(spec.id, [
+        {
+          anchor: 'raw_prd',
+          content_md: imported.markdown,
+          origin: 'human',
+          expect_rev: 0,
+        },
+      ]);
+    }
+    await app.refreshReqs();
+    app.notify(`已创建需求 ${created.key} 并导入 ${imported.md_filename || file.name}（提取 ${imported.asset_count} 个图片/附件）`);
+    router.replace(`/reqs/${created.id}/prd`);
+  } catch (e: any) {
+    app.notify(e?.message || '导入并创建需求失败', 'danger');
+  } finally {
+    saving.value = false;
+  }
+}
 
 async function handleCreate() {
   if (!form.workspace_id || !form.key.trim() || !form.title.trim()) {

@@ -68,13 +68,14 @@ func (h *Handler) GetReq(ctx gorp.Context) {
 
 func (h *Handler) UpdateReq(ctx gorp.Context) {
 	var req struct {
+		Key   string `json:"key"`
 		Title string `json:"title" binding:"required"`
 	}
 	if err := ctx.Bind(&req); err != nil {
 		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
 		return
 	}
-	r, err := h.svc.UpdateReq(ctx.Context(), ctx.Param("id"), req.Title)
+	r, err := h.svc.UpdateReq(ctx.Context(), ctx.Param("id"), req.Key, req.Title)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return

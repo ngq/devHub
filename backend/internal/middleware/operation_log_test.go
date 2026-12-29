@@ -36,3 +36,11 @@ func TestSanitizeOperationLogBodyMasksSensitiveFormFields(t *testing.T) {
 		t.Fatalf("non-sensitive values should be preserved, got %s", got)
 	}
 }
+
+func TestSanitizeOperationLogBodyStripsNullAndInvalidUTF8(t *testing.T) {
+	body := []byte{'a', 0x00, 0xff, 'b'}
+	got := sanitizeOperationLogBody(body)
+	if strings.ContainsRune(got, 0) || !strings.HasPrefix(got, "ab") {
+		t.Fatalf("expected NUL and invalid UTF-8 stripped, got %q", got)
+	}
+}

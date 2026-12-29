@@ -39,9 +39,58 @@ const md = new MarkdownIt({
   },
 });
 
-export function renderMarkdown(source?: string): string {
+export function resolveReqAssetUrl(rawSrc: string, reqId?: string): string {
+  const src = (rawSrc || '').trim().replace(/^<|>$/g, '');
+  if (!src) return '';
+  if (/^(?:https?:|data:|blob:|\/api\/)/i.test(src)) return src;
+  if (!reqId) return src;
+  const cleaned = src.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  const encoded = cleaned
+    .split('/')
+    .map((seg) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(seg));
+      } catch {
+        return encodeURIComponent(seg);
+      }
+    })
+    .join('/');
+  return `/api/v1/devhub/reqs/${encodeURIComponent(reqId)}/assets/${encoded}`;
+}
+
+export function rewriteMarkdownAssetUrls(source: string, reqId?: string): string {
+  if (!source || !reqId) return source || '';
+  return source.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (_all, alt: string, rawTarget: string) => {
+    const trimmed = rawTarget.trim();
+    // 支持可选 title 如 `path "title"`
+    const parts = trimmed.match(/^([^\s"]+)(?:\s+(".*"))?$/);
+    const urlPart = parts ? parts[1] : trimmed;
+    const titlePart = parts?.[2] ? ` ${parts[2]}` : '';
+    const resolved = resolveReqAssetUrl(urlPart, reqId);
+    return `![${alt}](${resolved}${titlePart})`;
+  });
+}
+
+export function extractLineImages(
+  lineText: string,
+  reqId?: string,
+): Array<{ alt: string; url: string; rawPath: string }> {
+  if (!lineText) return [];
+  const out: Array<{ alt: string; url: string; rawPath: string }> = [];
+  const re = /!\[([^\]]*)\]\(([^)\n]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(lineText)) !== null) {
+    const alt = (m[1] || '').replace(/\\([._-])/g, '$1').trim() || '图片';
+    const rawTarget = (m[2] || '').trim().split(/\s+"/)[0];
+    const url = resolveReqAssetUrl(rawTarget, reqId);
+    if (url) out.push({ alt, url, rawPath: rawTarget });
+  }
+  return out;
+}
+
+export function renderMarkdown(source?: string, reqId?: string): string {
   if (!source) return '';
-  return md.render(source);
+  return md.render(rewriteMarkdownAssetUrls(source, reqId));
 }
 
 export interface CandidateOption {

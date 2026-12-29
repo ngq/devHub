@@ -198,6 +198,21 @@
         </div>
       </div>
     </UiDialog>
+
+    <!-- Confirm Remove Repo Dialog -->
+    <UiDialog :open="deleteRepoOpen" title="确认移除仓库" @update:open="deleteRepoOpen = $event">
+      <div class="flex flex-col gap-3.5">
+        <p class="m-0 text-[13px] leading-relaxed" style="color: var(--ink-2)">
+          确定要移除仓库 <strong style="color: var(--ink)">「{{ deleteRepoTarget?.name }}」</strong> 的登记记录吗？
+        </p>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" @click="deleteRepoOpen = false">取消</button>
+          <button type="button" class="dh-btn dh-btn--danger" :disabled="deletingRepo" @click="confirmRemoveRepo">
+            {{ deletingRepo ? '移除中…' : '确认移除' }}
+          </button>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
@@ -228,6 +243,9 @@ const repoForm = reactive({
 });
 const editRepoOpen = ref(false);
 const editForm = reactive({ id: '', name: '', remote_url: '', auth_token: '', default_branch: '' });
+const deleteRepoOpen = ref(false);
+const deletingRepo = ref(false);
+const deleteRepoTarget = ref<Repo | null>(null);
 
 function openEditRepo(r: Repo) {
   editForm.id = r.id;
@@ -254,14 +272,25 @@ async function saveEditRepo() {
   }
 }
 
-async function removeRepo(r: Repo) {
-  if (!window.confirm(`确认移除仓库「${r.name}」的登记记录？`)) return;
+function removeRepo(r: Repo) {
+  deleteRepoTarget.value = r;
+  deleteRepoOpen.value = true;
+}
+
+async function confirmRemoveRepo() {
+  if (!deleteRepoTarget.value) return;
+  deletingRepo.value = true;
   try {
-    await devhubApi.deleteRepo(r.id);
-    app.notify(`已移除仓库 ${r.name}`);
+    const target = deleteRepoTarget.value;
+    await devhubApi.deleteRepo(target.id);
+    deleteRepoOpen.value = false;
+    deleteRepoTarget.value = null;
+    app.notify(`已移除仓库 ${target.name}`);
     await loadRepos();
   } catch (e: any) {
-    app.notify(e?.message || '删除失败', 'danger');
+    app.notify(e?.message || '移除失败', 'danger');
+  } finally {
+    deletingRepo.value = false;
   }
 }
 

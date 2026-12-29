@@ -14,6 +14,11 @@ import (
 	"github.com/ngq/gorp"
 )
 
+type multiReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
 // OperationLogWriter 最小操作日志写入接口，避免基础层反向依赖业务模块。
 type OperationLogWriter interface {
 	CreateOperationLog(ctx context.Context, log *model.OperationLogPO) error
@@ -72,9 +77,19 @@ func OperationLog(writer OperationLogWriter, config *OperationLogConfig) gorp.Mi
 
 			var requestBody string
 			if config.RecordBody && !skipMethod && ctx.Request() != nil && ctx.Request().Body != nil {
-				bodyBytes, _ := io.ReadAll(io.LimitReader(ctx.Request().Body, config.MaxBodySize))
-				requestBody = sanitizeOperationLogBody(bodyBytes)
-				ctx.Request().Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+				ct := strings.ToLower(strings.TrimSpace(ctx.GetHeader("Content-Type")))
+				if strings.HasPrefix(ct, "multipart/") || strings.HasPrefix(ct, "application/octet-stream") {
+					requestBody = "[binary/multipart body omitted]"
+				} else {
+					origBody := ctx.Request().Body
+					bodyBytes, _ := io.ReadAll(io.LimitReader(origBody, config.MaxBodySize))
+					requestBody = sanitizeOperationLogBody(bodyBytes)
+					// 关键：仅预读前 MaxBodySize 字节用于日志，完整还原剩余 Body 流，绝不截断大请求体（如大篇幅 PRD）
+					ctx.Request().Body = &multiReadCloser{
+						Reader: io.MultiReader(bytes.NewReader(bodyBytes), origBody),
+						Closer: origBody,
+					}
+				}
 			}
 
 			if next != nil {
@@ -146,7 +161,9 @@ func OperationLog(writer OperationLogWriter, config *OperationLogConfig) gorp.Mi
 }
 
 func sanitizeOperationLogBody(body []byte) string {
-	raw := strings.TrimSpace(string(body))
+	// 去除 NUL 字节并确保有效 UTF-8，防止 PostgreSQL text 字段写入报错
+	cleaned := bytes.ReplaceAll(body, []byte{0}, nil)
+	raw := strings.TrimSpace(strings.ToValidUTF8(string(cleaned), ""))
 	if raw == "" {
 		return ""
 	}

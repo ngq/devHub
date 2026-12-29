@@ -132,6 +132,15 @@
           <TableIcon :size="14" />
         </button>
         <span class="tool-sep" />
+        <label
+          v-if="!sourceMode && editor"
+          class="tool-btn cursor-pointer"
+          :title="uploadingImg ? '上传图片中…' : '插入图片（也支持 Ctrl+V 直接粘贴截图或拖拽图片）'"
+        >
+          <ImagePlus :size="14" />
+          <input type="file" accept="image/*" multiple class="hidden" @change="onImagePick" />
+        </label>
+        <span v-if="!sourceMode && editor" class="tool-sep" />
         <button
           type="button"
           class="tool-btn"
@@ -164,10 +173,27 @@
           <FilePlus2 :size="13" />
           <span>PRD 模板</span>
         </button>
-        <label class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer" title="导入本地 .md 文件">
+        <label
+          class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer"
+          :title="reqId || allowArchiveImport ? '支持导入 Markdown (.md)、Word (.docx 含表格图片) 或导出压缩包 (.zip 含图片目录)' : '导入本地 .md 文件'"
+        >
           <Upload :size="13" />
-          <span>导入 .md</span>
-          <input type="file" accept=".md,.markdown,.txt" class="hidden" @change="onFileImport" />
+          <span>{{ uploadingImg ? '导入中…' : reqId || allowArchiveImport ? '导入 .md / .zip / .docx' : '导入 .md' }}</span>
+          <input
+            type="file"
+            :accept="reqId || allowArchiveImport ? '.md,.markdown,.txt,.zip,.docx' : '.md,.markdown,.txt'"
+            class="hidden"
+            @change="onFileImport"
+          />
+        </label>
+        <label
+          v-if="reqId"
+          class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer"
+          title="批量上传本地图片文件夹（如 图片和附件/），保留相对路径自动匹配文档内图片"
+        >
+          <FolderUp :size="13" />
+          <span>传图片目录</span>
+          <input type="file" multiple webkitdirectory class="hidden" @change="onFolderUpload" />
         </label>
         <button
           type="button"
@@ -226,12 +252,18 @@ import { Table } from '@tiptap/extension-table';
 import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
+import Image from '@tiptap/extension-image';
 import { Markdown } from 'tiptap-markdown';
+import { devhubApi } from '@/api/devhub';
+import { useAppStore } from '@/stores/app';
+import { rewriteMarkdownAssetUrls } from '@/utils/markdown';
 import {
   Bold,
   Code2,
   FileCode2,
   FilePlus2,
+  FolderUp,
+  ImagePlus,
   Italic,
   List,
   ListChecks,
@@ -249,6 +281,8 @@ import {
 const props = withDefaults(
   defineProps<{
     modelValue: string;
+    reqId?: string;
+    allowArchiveImport?: boolean;
     placeholder?: string;
     minHeight?: number;
     showTemplate?: boolean;
@@ -257,7 +291,8 @@ const props = withDefaults(
     borderless?: boolean;
   }>(),
   {
-    placeholder: '像飞书文档 / Notion 一样直接输入内容，支持 # 标题、- 列表、- [ ] 验收清单、> 引用、``` 代码块…',
+    allowArchiveImport: false,
+    placeholder: '像飞书文档 / Notion 一样直接输入内容，支持 # 标题、- 列表、- [ ] 验收清单、> 引用、Ctrl+V 粘贴截图…',
     minHeight: 360,
     showTemplate: false,
     centered: true,
@@ -268,12 +303,49 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: string): void;
+  (e: 'assets-uploaded', count: number): void;
+  (e: 'import-archive', file: File): void;
+  (e: 'file-title-hint', title: string): void;
 }>();
 
+const app = useAppStore();
 const sourceMode = ref(false);
 const isFullscreen = ref(false);
+const uploadingImg = ref(false);
 const scrollContainerRef = ref<HTMLElement | null>(null);
 let lastEmitted = props.modelValue || '';
+
+async function uploadAndInsertImages(files: File[]) {
+  const imgs = files.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(f.name));
+  if (!imgs.length) return;
+  if (!props.reqId) {
+    app.notify('请先保存/创建需求后再上传图片（以便绑定到该需求目录）', 'danger');
+    return;
+  }
+  uploadingImg.value = true;
+  try {
+    const res = await devhubApi.uploadReqAssets(
+      props.reqId,
+      imgs.map((file) => ({ file })),
+    );
+    const items = res.items || [];
+    for (const item of items) {
+      if (editor.value && !sourceMode.value) {
+        editor.value.chain().focus().setImage({ src: item.url, alt: item.rel_path }).run();
+      } else {
+        const next = `${props.modelValue || ''}\n\n![${item.rel_path}](${item.url})\n`;
+        lastEmitted = next;
+        emit('update:modelValue', next);
+      }
+    }
+    emit('assets-uploaded', items.length);
+    app.notify(`已上传并插入 ${items.length} 张图片`);
+  } catch (e: any) {
+    app.notify(e?.message || '上传图片失败', 'danger');
+  } finally {
+    uploadingImg.value = false;
+  }
+}
 
 function scrollToHeading(index: number) {
   if (sourceMode.value || !scrollContainerRef.value) return;
@@ -291,7 +363,7 @@ function scrollToHeading(index: number) {
 defineExpose({ scrollToHeading });
 
 const editor = useEditor({
-  content: props.modelValue || '',
+  content: rewriteMarkdownAssetUrls(props.modelValue || '', props.reqId),
   extensions: [
     StarterKit,
     Placeholder.configure({ placeholder: props.placeholder }),
@@ -301,12 +373,40 @@ const editor = useEditor({
     TableRow,
     TableHeader,
     TableCell,
+    Image.configure({ inline: false, allowBase64: true }),
     Markdown.configure({
       html: false,
       transformPastedText: true,
       transformCopiedText: true,
     }),
   ],
+  editorProps: {
+    handlePaste(_view, event) {
+      const items = Array.from(event.clipboardData?.items || []);
+      const files: File[] = [];
+      for (const it of items) {
+        if (it.kind === 'file' && it.type.startsWith('image/')) {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length > 0) {
+        event.preventDefault();
+        void uploadAndInsertImages(files);
+        return true;
+      }
+      return false;
+    },
+    handleDrop(_view, event) {
+      const files = Array.from(event.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (files.length > 0) {
+        event.preventDefault();
+        void uploadAndInsertImages(files);
+        return true;
+      }
+      return false;
+    },
+  },
   onUpdate({ editor: ed }) {
     const md = (ed.storage as any).markdown?.getMarkdown?.() ?? '';
     lastEmitted = md;
@@ -320,7 +420,7 @@ watch(
     if (val === lastEmitted) return;
     lastEmitted = val || '';
     if (editor.value && !sourceMode.value) {
-      editor.value.commands.setContent(val || '', { emitUpdate: false });
+      editor.value.commands.setContent(rewriteMarkdownAssetUrls(val || '', props.reqId), { emitUpdate: false });
     }
   },
 );
@@ -331,7 +431,9 @@ onBeforeUnmount(() => {
 
 function toggleSourceMode() {
   if (sourceMode.value && editor.value) {
-    editor.value.commands.setContent(props.modelValue || '', { emitUpdate: false });
+    editor.value.commands.setContent(rewriteMarkdownAssetUrls(props.modelValue || '', props.reqId), {
+      emitUpdate: false,
+    });
   }
   sourceMode.value = !sourceMode.value;
 }
@@ -379,17 +481,93 @@ function insertTemplate() {
   }
 }
 
+async function onImagePick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (files.length) await uploadAndInsertImages(files);
+}
+
+async function onFolderUpload(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (!files.length || !props.reqId) return;
+  const allowed = files.filter((f) => /\.(png|jpe?g|gif|webp|bmp|svg|pdf)$/i.test(f.name));
+  if (!allowed.length) {
+    app.notify('所选目录中未找到图片或 PDF 附件', 'danger');
+    return;
+  }
+  uploadingImg.value = true;
+  try {
+    const entries = allowed.map((file) => {
+      const rel = ((file as any).webkitRelativePath as string) || file.name;
+      return { file, relPath: rel };
+    });
+    const res = await devhubApi.uploadReqAssets(props.reqId, entries);
+    const count = res.items?.length || 0;
+    emit('assets-uploaded', count);
+    if (editor.value && !sourceMode.value) {
+      editor.value.commands.setContent(rewriteMarkdownAssetUrls(props.modelValue || '', props.reqId), {
+        emitUpdate: false,
+      });
+    }
+    app.notify(`已上传 ${count} 个图片/附件并保留相对路径`);
+  } catch (e: any) {
+    app.notify(e?.message || '上传图片目录失败', 'danger');
+  } finally {
+    uploadingImg.value = false;
+  }
+}
+
 async function onFileImport(e: Event) {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
+  input.value = '';
   if (!file) return;
+
+  if (/\.(zip|docx)$/i.test(file.name)) {
+    if (!props.reqId) {
+      if (props.allowArchiveImport) {
+        emit('import-archive', file);
+      } else {
+        app.notify('请先创建需求后再导入含图片的 .zip 或 Word (.docx) 文档', 'danger');
+      }
+      return;
+    }
+    uploadingImg.value = true;
+    try {
+      const res = await devhubApi.importReqDoc(props.reqId, file);
+      if (res.markdown) {
+        lastEmitted = res.markdown;
+        emit('update:modelValue', res.markdown);
+        if (editor.value && !sourceMode.value) {
+          editor.value.commands.setContent(rewriteMarkdownAssetUrls(res.markdown, props.reqId), {
+            emitUpdate: false,
+          });
+        }
+      }
+      emit('assets-uploaded', res.asset_count);
+      app.notify(`已导入 ${res.md_filename || file.name}（提取 ${res.asset_count} 个图片/附件）`);
+    } catch (err: any) {
+      app.notify(err?.message || '导入文档失败', 'danger');
+    } finally {
+      uploadingImg.value = false;
+    }
+    return;
+  }
+
   const text = await file.text();
   lastEmitted = text;
   emit('update:modelValue', text);
-  if (editor.value && !sourceMode.value) {
-    editor.value.commands.setContent(text, { emitUpdate: false });
+  const firstHeading = text.match(/^#\s+(.+)$/m)?.[1]?.replace(/\\([._-])/g, '$1').trim();
+  const baseName = file.name.replace(/\.(md|markdown|txt)$/i, '').trim();
+  if (firstHeading || baseName) {
+    emit('file-title-hint', firstHeading || baseName);
   }
-  input.value = '';
+  if (editor.value && !sourceMode.value) {
+    editor.value.commands.setContent(rewriteMarkdownAssetUrls(text, props.reqId), { emitUpdate: false });
+  }
 }
 </script>
 
