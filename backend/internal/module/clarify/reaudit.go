@@ -1733,6 +1733,7 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 			if err := db.Save(&existing).Error; err != nil {
 				return model.MergeStatusFailed, "", fmt.Sprintf("更新验收标准块失败: %v", err)
 			}
+			refreshSpecArtifactHash(db, art.ID, now)
 			return model.MergeStatusMerged, existing.ID, fmt.Sprintf("已更新验收标准 %s（rev=%d）", existing.Anchor, existing.Rev)
 		}
 
@@ -1750,6 +1751,7 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 		if err := db.Create(&blk).Error; err != nil {
 			return model.MergeStatusFailed, "", fmt.Sprintf("新增验收标准块失败: %v", err)
 		}
+		refreshSpecArtifactHash(db, art.ID, now)
 		return model.MergeStatusMerged, blk.ID, fmt.Sprintf("已新增验收标准 %s", blk.Anchor)
 
 	case model.CandidateActionDismiss:
@@ -1772,6 +1774,7 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 		if err := db.Save(&existing).Error; err != nil {
 			return model.MergeStatusFailed, "", fmt.Sprintf("撤回验收标准块失败: %v", err)
 		}
+		refreshSpecArtifactHash(db, art.ID, now)
 		return model.MergeStatusMerged, existing.ID, fmt.Sprintf("已标注撤回验收标准 %s", existing.Anchor)
 
 	case model.CandidateActionReviewNeeded:
@@ -1781,6 +1784,21 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 		return model.MergeStatusMerged, existing.ID, fmt.Sprintf("已记录验收标准 %s 需人工复核", existing.Anchor)
 	}
 	return model.MergeStatusFailed, "", fmt.Sprintf("不支持的 acceptance 动作: %s", cand.Action)
+}
+
+func refreshSpecArtifactHash(db *gorm.DB, artifactID string, now time.Time) {
+	var blocks []model.Block
+	if err := db.Where("artifact_id = ?", artifactID).Find(&blocks).Error; err != nil {
+		return
+	}
+	hashes := make(map[string]string, len(blocks))
+	for _, b := range blocks {
+		hashes[b.Anchor] = b.ContentHash
+	}
+	_ = db.Model(&model.Artifact{}).Where("id = ?", artifactID).Updates(map[string]any{
+		"content_hash": contenthash.DigestArtifact(hashes),
+		"updated_at":   now,
+	}).Error
 }
 
 func (s *Service) mergeAssumptionCandidate(ctx context.Context, reqObj *model.Req, cand *model.ReviewCandidate) (string, string, string) {

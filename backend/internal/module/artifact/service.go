@@ -112,7 +112,7 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 
 	riskLevel := model.RiskStandard
 	var reqObj model.Req
-	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+	if err := db.Where("id = ? AND archived_at IS NULL", reqID).First(&reqObj).Error; err != nil {
 		if !stderrors.Is(err, gorm.ErrRecordNotFound) {
 			recordCheckFailed("dh_req", "查询需求风险档位失败", err)
 		}
@@ -805,8 +805,8 @@ func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID,
 	err = s.store.DB(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		var req model.Req
-		if err := tx.Where("id = ?", reqID).First(&req).Error; err != nil {
-			return errors.NotFound("需求不存在")
+		if err := tx.Where("id = ? AND archived_at IS NULL", reqID).First(&req).Error; err != nil {
+			return errors.NotFound("需求不存在或已归档")
 		}
 
 		updates := map[string]any{

@@ -909,13 +909,20 @@ function stageLabel(key: string) {
 }
 
 const ROLE_LABELS: Record<string, string> = {
+  product: '产品',
+  dev: '研发',
+  backend: '后端',
+  frontend: '前端',
   be: '后端',
   fe: '前端',
   qa: '测试',
+  test: '测试',
   pm: '产品',
+  design: '设计',
   dba: 'DBA',
   ops: '运维',
   arch: '架构',
+  other: '其他',
 };
 
 function roleLabel(role: string) {
@@ -938,6 +945,7 @@ function targetTypeLabel(t: string) {
 const EXISTING_COUNT_LABELS: Record<string, string> = {
   entries: '澄清条目',
   entry: '澄清条目',
+  entry_dismissed: '已撤回条目',
   verifications: '待核实项',
   verification: '待核实项',
   source_coverage: '来源覆盖',
@@ -957,6 +965,7 @@ const TRIGGER_LABELS: Record<string, string> = {
   prd_changed: '原文变化',
   skill_upgraded: '规则升级',
   skill_changed: '规则升级',
+  code_drift: '代码依据变化',
   code_changed: '代码依据变化',
   code_drifted: '代码依据变化',
   no_baseline: '无历史基线',

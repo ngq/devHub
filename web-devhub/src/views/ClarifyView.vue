@@ -414,7 +414,7 @@
                 </span>
                 <span v-if="selectedEntry.applied" class="dh-tag dh-tag--applied">已落地</span>
                 <span class="mono text-[11px]" style="color: var(--ink-4)">
-                  rev {{ selectedEntry.rev }} · {{ (selectedEntry.content_hash || '').slice(0, 8) }}
+                  rev {{ selectedEntry.rev }} · {{ (selectedEntry.current_hash || selectedEntry.content_hash || '').slice(0, 8) }}
                 </span>
               </div>
               <h2 class="m-0 text-[20px] font-semibold leading-snug">{{ selectedEntry.title }}</h2>
@@ -1576,9 +1576,9 @@ async function batchMarkApplied() {
       if (!item) continue;
       await devhubApi.resolveEntry(item.entry_id, {
         action: 'applied',
-        resolution_id: item.latest_res_id,
+        resolution_id: item.latest_resolution_id || item.latest_res_id,
         base_rev: item.rev,
-        base_hash: item.content_hash,
+        base_hash: item.current_hash || item.content_hash,
         note: '批量人工确认已落地',
       });
       ok++;
@@ -1727,7 +1727,7 @@ async function submitResolution() {
       conclusion: formConclusion.value.trim(),
       evidence: formEvidence.value.trim() || undefined,
       base_rev: current.rev,
-      base_hash: current.content_hash,
+      base_hash: current.current_hash || current.content_hash,
     });
     if (res && res.ok === false && res.conflict) {
       conflictData.value = res.conflict;
@@ -1774,7 +1774,7 @@ async function submitDismissEntry() {
       conclusion: dismissReason.value.trim(),
       evidence: dismissEvidence.value.trim() || undefined,
       base_rev: current.rev,
-      base_hash: current.content_hash,
+      base_hash: current.current_hash || current.content_hash,
     });
     if (res && res.ok === false && res.conflict) {
       dismissModalOpen.value = false;
@@ -1802,7 +1802,7 @@ async function restoreDismissedEntry(entry: EntryState) {
       action: 'reopened',
       conclusion: '恢复该澄清项继续确认',
       base_rev: entry.rev,
-      base_hash: entry.content_hash,
+      base_hash: entry.current_hash || entry.content_hash,
     });
     if (res && res.ok === false && res.conflict) {
       conflictData.value = res.conflict;
@@ -1825,9 +1825,9 @@ async function markApplied() {
     const current = selectedEntry.value;
     await devhubApi.resolveEntry(current.entry_id, {
       action: 'applied',
-      resolution_id: current.latest_res_id,
+      resolution_id: current.latest_resolution_id || current.latest_res_id,
       base_rev: current.rev,
-      base_hash: current.content_hash,
+      base_hash: current.current_hash || current.content_hash,
       note: '人工确认已合入基线文档',
     });
     app.notify('已标记为「已落地」');

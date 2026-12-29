@@ -95,13 +95,15 @@ export interface EntryState {
   body_md?: string;
   source_ref?: string;
   rev: number;
-  content_hash: string;
+  content_hash?: string;
+  current_hash?: string;
   latest_action?: string;
   state: 'open' | 'clarified' | 'stale' | 'reopened' | 'dismissed';
   dismissed_reason?: string;
   awaiting_reply: boolean;
   applied: boolean;
   latest_res_id?: string;
+  latest_resolution_id?: string;
 }
 
 export interface Resolution {
@@ -366,6 +368,7 @@ export interface ReauditBaseline {
   prd_hash: string;
   skill_version: string;
   code_commit: string;
+  code_drift_files?: string[];
 }
 
 export interface ReviewBatch {
@@ -416,6 +419,7 @@ export interface ReviewBatchStats {
   review_needed: number;
   unchecked: number;
   new_by_type: Record<string, number>;
+  new_total?: number;
 }
 
 export interface ReauditPreview {
@@ -450,6 +454,7 @@ export interface ReviewMergeResponse {
   batch: ReviewBatch;
   candidates: ReviewCandidate[];
   results: ReviewMergeItemResult[];
+  idempotent_replay?: boolean;
 }
 
 export interface PATRecord {

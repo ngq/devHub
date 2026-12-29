@@ -361,6 +361,7 @@ const REASON_LABELS: Record<string, string> = {
   prd_changed: '原文变化',
   skill_upgraded: '规则升级',
   skill_changed: '规则升级',
+  code_drift: '代码依据变化',
   code_changed: '代码依据变化',
   code_drifted: '代码依据变化',
   no_baseline: '无历史基线',

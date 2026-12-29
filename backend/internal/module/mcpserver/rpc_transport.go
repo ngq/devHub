@@ -94,10 +94,10 @@ func (e *Engine) resolveReqID(ctx context.Context, raw string) string {
 	}
 	if e.data != nil {
 		var r model.Req
-		if err := e.data.DB(ctx).Where("id = ?", id).First(&r).Error; err == nil {
+		if err := e.data.DB(ctx).Where("id = ? AND archived_at IS NULL", id).First(&r).Error; err == nil {
 			return r.ID
 		}
-		if err := e.data.DB(ctx).Where("LOWER(key) = LOWER(?)", id).First(&r).Error; err == nil {
+		if err := e.data.DB(ctx).Where("LOWER(key) = LOWER(?) AND archived_at IS NULL", id).First(&r).Error; err == nil {
 			return r.ID
 		}
 	}
@@ -560,7 +560,7 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 					req, err = e.clSvc.GetReq(ctx, resolvedID)
 				} else if e.data != nil {
 					var r model.Req
-					err = e.data.DB(ctx).Where("id = ?", resolvedID).First(&r).Error
+					err = e.data.DB(ctx).Where("id = ? AND archived_at IS NULL", resolvedID).First(&r).Error
 					if err == nil {
 						req = &r
 					}
@@ -1339,7 +1339,7 @@ func (e *Engine) handleVerificationUpsert(ctx context.Context, rawArgs json.RawM
 	reqID := e.resolveReqID(ctx, args.ReqID)
 	db := e.data.DB(ctx)
 	var reqObj model.Req
-	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+	if err := db.Where("id = ? AND archived_at IS NULL", reqID).First(&reqObj).Error; err != nil {
 		return nil, fmt.Errorf("需求 %q 不存在", args.ReqID)
 	}
 
@@ -1688,7 +1688,7 @@ func (e *Engine) handleSourceCoverageUpsert(ctx context.Context, rawArgs json.Ra
 	reqID := e.resolveReqID(ctx, args.ReqID)
 	db := e.data.DB(ctx)
 	var reqObj model.Req
-	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+	if err := db.Where("id = ? AND archived_at IS NULL", reqID).First(&reqObj).Error; err != nil {
 		return nil, fmt.Errorf("需求 %q 不存在", args.ReqID)
 	}
 
@@ -2094,7 +2094,7 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (e *Engine) computeReauditBaseline(ctx context.Context, db *gorm.DB, req *model.Req) (reauditBaseline, bool) {
+func (e *Engine) computeReauditBaseline(ctx context.Context, db *gorm.DB, req *model.Req, reviewedCommit string) (reauditBaseline, bool) {
 	baseline := reauditBaseline{
 		SkillVersion: currentSkillVersion,
 	}
@@ -2152,10 +2152,14 @@ func (e *Engine) computeReauditBaseline(ctx context.Context, db *gorm.DB, req *m
 	type driftRow struct {
 		DriftStatus string
 		Waived      bool
+		HeadCommit  string
 	}
 	var drifts []driftRow
-	if err := db.Raw(`SELECT drift_status, waived FROM v_code_drift WHERE req_id = ?`, req.ID).Scan(&drifts).Error; err == nil {
+	if err := db.Raw(`SELECT drift_status, waived, head_commit FROM v_code_drift WHERE req_id = ?`, req.ID).Scan(&drifts).Error; err == nil {
 		for _, d := range drifts {
+			if reviewedCommit != "" && strings.TrimSpace(d.HeadCommit) != "" && strings.TrimSpace(d.HeadCommit) == reviewedCommit {
+				continue
+			}
 			st := strings.ToLower(strings.TrimSpace(d.DriftStatus))
 			if st == model.DriftSymbol || (st == model.DriftFile && !d.Waived) {
 				hasCodeDrift = true
@@ -2173,12 +2177,9 @@ func (e *Engine) buildReauditPreview(ctx context.Context, reqID string) (*reaudi
 	}
 	db := e.data.DB(ctx)
 	var reqObj model.Req
-	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+	if err := db.Where("id = ? AND archived_at IS NULL", reqID).First(&reqObj).Error; err != nil {
 		return nil, fmt.Errorf("需求 %q 不存在", reqID)
 	}
-
-	baseline, hasCodeDrift := e.computeReauditBaseline(ctx, db, &reqObj)
-	frozen := isReqFrozen(ctx, db, &reqObj)
 
 	var batches []model.ReviewBatch
 	if err := db.Where("req_id = ?", reqObj.ID).Order("reviewed_at DESC, created_at DESC").Find(&batches).Error; err != nil {
@@ -2188,10 +2189,15 @@ func (e *Engine) buildReauditPreview(ctx context.Context, reqID string) (*reaudi
 		batches = []model.ReviewBatch{}
 	}
 	var latestBatch *model.ReviewBatch
+	reviewedCommit := ""
 	if len(batches) > 0 {
 		b := batches[0]
 		latestBatch = &b
+		reviewedCommit = strings.TrimSpace(b.CodeCommit)
 	}
+
+	baseline, hasCodeDrift := e.computeReauditBaseline(ctx, db, &reqObj, reviewedCommit)
+	frozen := isReqFrozen(ctx, db, &reqObj)
 
 	counts := map[string]int64{
 		"entries":         0,
@@ -2408,7 +2414,7 @@ func (e *Engine) handleReauditSave(ctx context.Context, rawArgs json.RawMessage,
 	db := e.data.DB(ctx)
 
 	var reqObj model.Req
-	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+	if err := db.Where("id = ? AND archived_at IS NULL", reqID).First(&reqObj).Error; err != nil {
 		return nil, fmt.Errorf("需求 %q 不存在", args.ReqID)
 	}
 
@@ -2627,7 +2633,7 @@ func (e *Engine) handleReauditMerge(ctx context.Context, rawArgs json.RawMessage
 	}
 
 	var reqObj model.Req
-	if err := db.Where("id = ?", batch.ReqID).First(&reqObj).Error; err != nil {
+	if err := db.Where("id = ? AND archived_at IS NULL", batch.ReqID).First(&reqObj).Error; err != nil {
 		return nil, fmt.Errorf("关联需求 %q 不存在", batch.ReqID)
 	}
 	frozen := isReqFrozen(ctx, db, &reqObj)
