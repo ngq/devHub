@@ -1134,9 +1134,12 @@ func (e *Engine) handleImplTaskUpsert(ctx context.Context, rawArgs json.RawMessa
 		}
 		artTasks = append(artTasks, artifact.ImplTask{
 			ID:             strings.TrimSpace(t.ID),
+			Code:           strings.TrimSpace(t.Code),
 			Seq:            seq,
 			Title:          title,
 			SliceType:      sliceType,
+			OwnerRole:      strings.TrimSpace(t.OwnerRole),
+			Description:    strings.TrimSpace(t.Description),
 			ACRefs:         acRefs,
 			CPRefs:         cpRefs,
 			SymbolRefs:     symbolRefs,
@@ -1156,36 +1159,17 @@ func (e *Engine) handleImplTaskUpsert(ctx context.Context, rawArgs json.RawMessa
 		return nil, err
 	}
 	out := make([]implTaskOut, 0, len(saved))
-	for i, st := range saved {
-		code := ""
-		ownerRole := ""
-		description := ""
-		if i < len(args.Tasks) {
-			code = strings.TrimSpace(args.Tasks[i].Code)
-			ownerRole = strings.TrimSpace(args.Tasks[i].OwnerRole)
-			description = strings.TrimSpace(args.Tasks[i].Description)
-		}
-		if e.data != nil {
-			if uErr := e.data.DB(ctx).Table("dh_impl_task").
-				Where("artifact_id = ? AND seq = ?", st.ArtifactID, st.Seq).
-				Updates(map[string]any{
-					"code":        code,
-					"owner_role":  ownerRole,
-					"description": description,
-				}).Error; uErr != nil {
-				return nil, fmt.Errorf("更新实施任务扩展字段失败: %w", uErr)
-			}
-		}
+	for _, st := range saved {
 		out = append(out, implTaskOut{
 			ID:             st.ID,
 			ArtifactID:     st.ArtifactID,
 			ReqID:          st.ReqID,
-			Code:           code,
+			Code:           st.Code,
 			Seq:            st.Seq,
 			Title:          st.Title,
 			SliceType:      st.SliceType,
-			OwnerRole:      ownerRole,
-			Description:    description,
+			OwnerRole:      st.OwnerRole,
+			Description:    st.Description,
 			ACRefs:         st.ACRefs,
 			CPRefs:         st.CPRefs,
 			SymbolRefs:     st.SymbolRefs,

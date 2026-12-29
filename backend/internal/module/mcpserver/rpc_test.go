@@ -355,6 +355,20 @@ func setupTestEngine(t *testing.T) (*Engine, *datainfra.Data) {
 			title TEXT NOT NULL, status TEXT NOT NULL, owner_role TEXT NOT NULL, owner_actor TEXT,
 			version TEXT NOT NULL, content_hash TEXT NOT NULL, created_at DATETIME, updated_at DATETIME
 		)`,
+		`CREATE TABLE dh_block (
+			id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, anchor TEXT NOT NULL,
+			content_md TEXT NOT NULL, content_hash TEXT NOT NULL, origin TEXT NOT NULL,
+			entry_id TEXT, rev INTEGER NOT NULL DEFAULT 1, updated_by TEXT, updated_at DATETIME,
+			UNIQUE(artifact_id, anchor)
+		)`,
+		`CREATE TABLE dh_change_point (
+			id TEXT PRIMARY KEY, req_id TEXT NOT NULL, code TEXT NOT NULL DEFAULT '',
+			entry_id TEXT NOT NULL DEFAULT '', type TEXT NOT NULL DEFAULT 'add',
+			req_text TEXT NOT NULL DEFAULT '', current_ TEXT NOT NULL DEFAULT '',
+			target TEXT NOT NULL DEFAULT '', gap TEXT NOT NULL DEFAULT '',
+			cost_if_wrong TEXT NOT NULL DEFAULT '', created_at DATETIME
+		)`,
+		`CREATE VIEW v_req_residual AS SELECT id AS req_id, 0 AS residual_count FROM dh_req`,
 		`CREATE TABLE dh_impl_task (
 			id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL, req_id TEXT NOT NULL,
 			code TEXT NOT NULL DEFAULT '', seq INTEGER NOT NULL, title TEXT NOT NULL,
@@ -578,7 +592,40 @@ func TestMCP_EndToEnd_ReadinessToolsAndImplTaskAlignment(t *testing.T) {
 		t.Fatalf("expected 2 source_coverage items in req_inspect, got %d", len(inspOut["source_coverage"].([]any)))
 	}
 
-	// 6. impl_task_upsert with all 13 fields persisted cleanly
+	// 6. impl_task_upsert with all 13 fields persisted cleanly (with valid CP-01 & ac.1 refs)
+	if err := data.DB(ctx).Exec(`
+		INSERT INTO dh_change_point (id, req_id, code, type, req_text, current_, target, gap)
+		VALUES ('cp_01', ?, 'CP-01', 'add', '风控限流中间件', '无', '令牌桶限流', '新增中间件与单测')
+	`, strictReq["id"]).Error; err != nil {
+		t.Fatalf("seed dh_change_point: %v", err)
+	}
+	if err := data.DB(ctx).Exec(`
+		INSERT INTO dh_artifact (id, req_id, kind, stage, title, status, owner_role, version, content_hash)
+		VALUES ('art_req_spec_101', ?, 'req_spec', 's1_clarify', '需求基线', 'draft', 'product', 'v0.1', 'hash1')
+	`, strictReq["id"]).Error; err != nil {
+		t.Fatalf("seed dh_artifact req_spec: %v", err)
+	}
+	if err := data.DB(ctx).Exec(`
+		INSERT INTO dh_block (id, artifact_id, anchor, content_md, content_hash, origin, rev)
+		VALUES ('blk_ac_1', 'art_req_spec_101', 'ac.1', '超过 50 QPS 返回 429', 'hash_ac1', 'confirmed', 1)
+	`).Error; err != nil {
+		t.Fatalf("seed dh_block ac.1: %v", err)
+	}
+
+	// Invalid cp_ref must be rejected by strict artifact ref validation
+	_, isErr = callToolJSON(t, eng, humanID, "impl_task_upsert", `{
+		"req_id": "REQ-101",
+		"tasks": [{
+			"code": "t_bad",
+			"seq": 99,
+			"title": "无效引用切片",
+			"cp_refs": ["CP-999"]
+		}]
+	}`)
+	if !isErr {
+		t.Fatal("expected impl_task_upsert with invalid cp_ref to fail with isError=true")
+	}
+
 	taskRaw, isErr := callToolJSON(t, eng, humanID, "impl_task_upsert", `{
 		"req_id": "REQ-101",
 		"tasks": [{

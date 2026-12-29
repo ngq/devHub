@@ -605,11 +605,12 @@ const traceabilityRows = computed<TraceabilityRow[]>(() => readiness.value?.trac
 const readinessGateEffectiveStatus = computed<GateStatus>(() => {
   const g = readiness.value?.gate;
   if (!g) return 'ready';
+  const passed = typeof g.passed === 'boolean' ? g.passed : g.verdict === 'pass';
   if (g.status === 'check_failed' || (g.summary?.failed_check_count ?? 0) > 0) return 'check_failed';
   if (g.status === 'blocked') return 'blocked';
   if (g.status === 'pending_verification') return 'pending_verification';
-  if (g.status === 'ready') return g.verdict === 'fail' ? 'blocked' : 'ready';
-  return g.verdict === 'pass' ? 'ready' : 'blocked';
+  if (g.status === 'ready') return !passed ? 'blocked' : 'ready';
+  return passed ? 'ready' : 'blocked';
 });
 
 const readinessStatusLabel = computed(() => {

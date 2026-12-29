@@ -554,7 +554,8 @@ async function submitCreate() {
       },
     ]);
     if (res?.failed_count && !res?.ok_count) {
-      const errMsg = res.results?.find((r) => r.error)?.error || '创建待核实项失败';
+      const firstErr = res.results?.find((r) => !r.ok || r.message || r.error);
+      const errMsg = firstErr?.message || firstErr?.error || '创建待核实项失败';
       app.notify(errMsg, 'danger');
       return;
     }

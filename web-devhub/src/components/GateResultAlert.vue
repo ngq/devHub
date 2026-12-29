@@ -50,16 +50,18 @@
 
     <ul v-if="gate.missing?.length" class="mt-0.5 mb-0 pl-5 text-[12.5px] flex flex-col gap-1">
       <li v-for="(m, i) in gate.missing" :key="i">
-        <span class="mono font-semibold">[{{ m.code }}]</span>
-        {{ m.detail }}
+        <span class="mono font-semibold">[{{ m.type || m.code || 'issue' }}]</span>
+        <span v-if="m.target" class="mono opacity-75"> ({{ m.target }})</span>
+        {{ m.desc || m.detail }}
         <span v-if="typeof m.count === 'number'" class="mono opacity-75">({{ m.count }})</span>
       </li>
     </ul>
 
     <ul v-if="gate.warnings?.length" class="mt-0.5 mb-0 pl-5 text-[12.5px] opacity-85 flex flex-col gap-1">
       <li v-for="(w, i) in gate.warnings" :key="i">
-        <span class="mono">[WARN {{ w.code }}]</span>
-        {{ w.detail }}
+        <span class="mono">[WARN {{ w.type || w.code || 'warn' }}]</span>
+        <span v-if="w.target" class="mono opacity-75"> ({{ w.target }})</span>
+        {{ w.desc || w.detail }}
         <span v-if="typeof w.count === 'number'" class="mono opacity-75">({{ w.count }})</span>
       </li>
     </ul>
@@ -75,6 +77,11 @@ const props = defineProps<{
   gate: GateResult;
 }>();
 
+const isGatePassed = computed(() => {
+  if (typeof props.gate.passed === 'boolean') return props.gate.passed;
+  return props.gate.verdict === 'pass';
+});
+
 const effectiveStatus = computed<GateStatus>(() => {
   if (props.gate.status === 'check_failed' || (props.gate.summary?.failed_check_count ?? 0) > 0) {
     return 'check_failed';
@@ -82,9 +89,9 @@ const effectiveStatus = computed<GateStatus>(() => {
   if (props.gate.status === 'blocked') return 'blocked';
   if (props.gate.status === 'pending_verification') return 'pending_verification';
   if (props.gate.status === 'ready') {
-    return props.gate.verdict === 'fail' ? 'blocked' : 'ready';
+    return !isGatePassed.value ? 'blocked' : 'ready';
   }
-  return props.gate.verdict === 'pass' ? 'ready' : 'blocked';
+  return isGatePassed.value ? 'ready' : 'blocked';
 });
 
 const alertToneClass = computed(() => {

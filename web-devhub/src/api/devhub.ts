@@ -278,14 +278,25 @@ export interface GateSummary {
   has_eval_targets: boolean;
 }
 
+export interface GateIssue {
+  severity?: 'hard' | 'soft' | string;
+  type?: string;
+  target?: string;
+  desc?: string;
+  code?: string;
+  detail?: string;
+  count?: number;
+}
+
 export interface GateResult {
   req_id: string;
   stage: string;
-  verdict: 'pass' | 'fail';
+  passed?: boolean;
+  verdict?: 'pass' | 'fail';
   status?: GateStatus;
   summary?: GateSummary;
-  missing: Array<{ code: string; detail: string; count?: number }>;
-  warnings?: Array<{ code: string; detail: string; count?: number }>;
+  missing: GateIssue[];
+  warnings?: GateIssue[];
   gate_run_id?: string;
 }
 
@@ -524,7 +535,7 @@ export const devhubApi = {
       items?: VerificationItem[];
       ok_count?: number;
       failed_count?: number;
-      results?: Array<{ error?: string; ok?: boolean }>;
+      results?: Array<{ error?: string; message?: string; ok?: boolean }>;
     }>(`/devhub/reqs/${reqId}/verifications/batch`, { items }),
   resolveVerification: (
     itemId: string,
@@ -555,7 +566,7 @@ export const devhubApi = {
       items?: SourceCoverageItem[];
       ok_count?: number;
       failed_count?: number;
-      results?: Array<{ error?: string; ok?: boolean }>;
+      results?: Array<{ error?: string; message?: string; ok?: boolean }>;
     }>(`/devhub/reqs/${reqId}/source-coverage/batch`, { items }),
 
   getReadiness: (reqId: string) => http.get<ReadinessResponse>(`/devhub/reqs/${reqId}/readiness`),

@@ -459,7 +459,8 @@ async function submitForm() {
       },
     ]);
     if (res?.failed_count && !res?.ok_count) {
-      const errMsg = res.results?.find((r) => r.error)?.error || '保存来源覆盖失败';
+      const firstErr = res.results?.find((r) => !r.ok || r.message || r.error);
+      const errMsg = firstErr?.message || firstErr?.error || '保存来源覆盖失败';
       app.notify(errMsg, 'danger');
       return;
     }

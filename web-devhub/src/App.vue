@@ -118,11 +118,12 @@ async function advance() {
   try {
     const res = await devhubApi.advanceStage(activeReqId.value, nextStage.value.key);
     gateResult.value = res;
+    const passed = typeof res.passed === 'boolean' ? res.passed : res.verdict === 'pass';
     if (res.status === 'check_failed' || (res.summary?.failed_check_count ?? 0) > 0) {
       app.notify('门禁检查执行失败，请排查下方错误项', 'danger');
     } else if (res.status === 'pending_verification') {
       app.notify('存在待核实项，请先完成核实后再推进', 'danger');
-    } else if (res.verdict === 'pass' && res.status !== 'blocked') {
+    } else if (passed && res.status !== 'blocked') {
       app.notify(`已推进至 ${nextStage.value.label}`);
       await app.refreshReqs();
     } else {
