@@ -36,6 +36,19 @@ type PlanUnresolvedEntry struct {
 	Applied       bool   `gorm:"column:applied" json:"applied"`
 }
 
+// PlanEntrySummary 表示已撤回（dismissed）澄清条目及其撤回理由摘要，供规划与 AI 上下文知晓已刻意撤回项。
+type PlanEntrySummary struct {
+	ID              string `gorm:"column:id" json:"id"`
+	Code            string `gorm:"column:code" json:"code"`
+	GroupKey        string `gorm:"column:group_key" json:"group_key"`
+	Severity        string `gorm:"column:severity" json:"severity"`
+	Title           string `gorm:"column:title" json:"title"`
+	State           string `gorm:"column:state" json:"state"`
+	DismissedReason string `gorm:"column:dismissed_reason" json:"dismissed_reason,omitempty"`
+	Evidence        string `gorm:"column:evidence" json:"evidence,omitempty"`
+	DismissedBy     string `gorm:"column:dismissed_by" json:"dismissed_by,omitempty"`
+}
+
 // PlanVerificationItem 表示尚未完成的待核实事项（open/stale）。
 type PlanVerificationItem struct {
 	ID               string `gorm:"column:id" json:"id"`
@@ -71,6 +84,7 @@ type PlanInput struct {
 	CurrentStage      string                 `json:"current_stage"`
 	ConfirmedBlocks   []PlanConfirmedBlock   `json:"confirmed_blocks"`
 	UnresolvedEntries []PlanUnresolvedEntry  `json:"unresolved_entries"`
+	DismissedEntries  []PlanEntrySummary     `json:"dismissed_entries,omitempty"`
 	OpenVerifications []PlanVerificationItem `json:"open_verifications"`
 	ChangePoints      []PlanChangePoint      `json:"change_points"`
 	ACAnchors         []string               `json:"ac_anchors"`
@@ -246,7 +260,7 @@ func (s *Service) BuildPlanInput(ctx context.Context, reqID string) (*PlanInput,
 		out.ConfirmedBlocks = confirmed
 	}
 
-	// 2. 读取未决澄清条目（open/stale/reopened，优先基于 v_entry_state）
+	// 2. 读取未决澄清条目（严格仅含 open/stale/reopened，绝不包含 dismissed）
 	var unresolved []PlanUnresolvedEntry
 	if err := db.Raw(`
 		SELECT
@@ -268,6 +282,44 @@ func (s *Service) BuildPlanInput(ctx context.Context, reqID string) (*PlanInput,
 	}
 	if unresolved != nil {
 		out.UnresolvedEntries = unresolved
+	}
+
+	// 2b. 读取已撤回澄清条目及其最新撤回依据（dh_resolution.action = 'dismissed'）
+	var dismissed []PlanEntrySummary
+	if err := db.Raw(`
+		WITH latest_dismiss AS (
+			SELECT
+				r.entry_id,
+				r.conclusion,
+				COALESCE(r.evidence, '') AS evidence,
+				r.resolved_by,
+				ROW_NUMBER() OVER (PARTITION BY r.entry_id ORDER BY r.resolved_at DESC, r.id DESC) AS rn
+			FROM dh_resolution r
+			WHERE r.req_id = ?
+			  AND r.entry_id IS NOT NULL
+			  AND r.action = 'dismissed'
+		)
+		SELECT
+			e.id                         AS id,
+			e.code                       AS code,
+			e.group_key                  AS group_key,
+			e.severity                   AS severity,
+			e.title                      AS title,
+			ves.state                    AS state,
+			COALESCE(ld.conclusion, '')  AS dismissed_reason,
+			COALESCE(ld.evidence, '')    AS evidence,
+			COALESCE(ld.resolved_by, '') AS dismissed_by
+		FROM v_entry_state ves
+		JOIN dh_entry e ON e.id = ves.entry_id
+		LEFT JOIN latest_dismiss ld ON ld.entry_id = ves.entry_id AND ld.rn = 1
+		WHERE ves.req_id = ?
+		  AND ves.state = 'dismissed'
+		ORDER BY e.sort_order ASC, e.code ASC
+	`, reqID, reqID).Scan(&dismissed).Error; err != nil {
+		return nil, pkgerr.InternalError(fmt.Sprintf("查询已撤回澄清条目失败: %v", err))
+	}
+	if len(dismissed) > 0 {
+		out.DismissedEntries = dismissed
 	}
 
 	// 3. 读取待核实事项（open/stale）
@@ -504,7 +556,7 @@ func (s *Service) GetReadiness(ctx context.Context, reqID, stage string) (*Readi
 				Title: e.Title,
 				State: e.State,
 			})
-			if entryBlocker == "" {
+			if entryBlocker == "" && e.State != "dismissed" {
 				if e.State == "open" || e.State == "stale" || e.State == "reopened" {
 					entryBlocker = fmt.Sprintf("关联澄清条目 %s 尚未闭环（%s）", e.Code, e.State)
 				} else if e.AwaitingReply {

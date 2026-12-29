@@ -182,12 +182,15 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 				})
 			}
 		}
-		// 4. 每条澄清条目必须具备非空 title 与 body_md
+		// 4. 每条未撤回（非 dismissed）的澄清条目必须具备非空 title 与 body_md
 		var badEntries []string
 		if err := db.Raw(`
-			SELECT COALESCE(NULLIF(TRIM(code), ''), id) FROM dh_entry
-			WHERE req_id = ?
-			  AND (TRIM(COALESCE(title,'')) = '' OR TRIM(COALESCE(body_md,'')) = '')
+			SELECT COALESCE(NULLIF(TRIM(e.code), ''), e.id)
+			FROM dh_entry e
+			LEFT JOIN v_entry_state ves ON ves.entry_id = e.id
+			WHERE e.req_id = ?
+			  AND COALESCE(ves.state, '') <> 'dismissed'
+			  AND (TRIM(COALESCE(e.title,'')) = '' OR TRIM(COALESCE(e.body_md,'')) = '')
 		`, reqID).Scan(&badEntries).Error; err != nil {
 			recordCheckFailed("dh_entry", "查询澄清条目完整性失败", err)
 		} else {
@@ -198,7 +201,7 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 				})
 			}
 		}
-		// 5. 每个 type = 'conflict' 的差距项必须至少关联 1 条待澄清条目（通过 entry_id 或在条目标题/正文中引用其 code）
+		// 5. 每个 type = 'conflict' 的差距项必须至少关联 1 条澄清条目（通过 entry_id 或在条目标题/正文中引用其 code）
 		var unclosedConflicts []string
 		if err := db.Raw(`
 			SELECT COALESCE(NULLIF(TRIM(cp.code), ''), cp.id)
@@ -208,7 +211,7 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 			    SELECT 1 FROM dh_entry e
 			    WHERE e.req_id = cp.req_id
 			      AND (
-			        (cp.entry_id IS NOT NULL AND e.id = cp.entry_id)
+			        (cp.entry_id IS NOT NULL AND cp.entry_id <> '' AND e.id = cp.entry_id)
 			        OR (TRIM(COALESCE(cp.code,'')) <> '' AND (e.body_md LIKE '%' || cp.code || '%' OR e.title LIKE '%' || cp.code || '%'))
 			      )
 			  )
@@ -222,9 +225,52 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 				})
 			}
 		}
-		// 6. 对每条澄清条目运行确定性内容质量检查（软提醒，指导 AI / 人工提升条目可读性与原子性）
+		// 5b. 若 conflict 差距项关联的澄清条目已被撤回（dismissed）且无其他有效关联条目，输出软提醒以免漏跟冲突项本身
+		var dismissedConflicts []string
+		if err := db.Raw(`
+			SELECT COALESCE(NULLIF(TRIM(cp.code), ''), cp.id)
+			FROM dh_change_point cp
+			WHERE cp.req_id = ? AND LOWER(TRIM(cp.type)) = 'conflict'
+			  AND EXISTS (
+			    SELECT 1 FROM dh_entry e
+			    JOIN v_entry_state ves ON ves.entry_id = e.id
+			    WHERE e.req_id = cp.req_id
+			      AND ves.state = 'dismissed'
+			      AND (
+			        (cp.entry_id IS NOT NULL AND cp.entry_id <> '' AND e.id = cp.entry_id)
+			        OR (TRIM(COALESCE(cp.code,'')) <> '' AND (e.body_md LIKE '%' || cp.code || '%' OR e.title LIKE '%' || cp.code || '%'))
+			      )
+			  )
+			  AND NOT EXISTS (
+			    SELECT 1 FROM dh_entry e
+			    LEFT JOIN v_entry_state ves ON ves.entry_id = e.id
+			    WHERE e.req_id = cp.req_id
+			      AND COALESCE(ves.state, '') <> 'dismissed'
+			      AND (
+			        (cp.entry_id IS NOT NULL AND cp.entry_id <> '' AND e.id = cp.entry_id)
+			        OR (TRIM(COALESCE(cp.code,'')) <> '' AND (e.body_md LIKE '%' || cp.code || '%' OR e.title LIKE '%' || cp.code || '%'))
+			      )
+			  )
+		`, reqID).Scan(&dismissedConflicts).Error; err != nil {
+			recordCheckFailed("dh_change_point", "查询已撤回冲突差距项关联失败", err)
+		} else {
+			for _, target := range dismissedConflicts {
+				res.Warnings = append(res.Warnings, GateIssue{
+					Severity: "soft", Type: "conflict_entry_dismissed", Target: target,
+					Desc: fmt.Sprintf("冲突差距项 %s 关联的澄清条目已撤回（dismissed），请核实该冲突差距项是否需要更新或重新分类", target),
+				})
+			}
+		}
+		// 6. 对每条未撤回（非 dismissed）的澄清条目运行确定性内容质量检查（软提醒，指导 AI / 人工提升条目可读性与原子性）
 		var allEntries []model.Entry
-		if err := db.Where("req_id = ?", reqID).Order("sort_order ASC, code ASC").Find(&allEntries).Error; err != nil {
+		if err := db.Raw(`
+			SELECT e.*
+			FROM dh_entry e
+			LEFT JOIN v_entry_state ves ON ves.entry_id = e.id
+			WHERE e.req_id = ?
+			  AND COALESCE(ves.state, '') <> 'dismissed'
+			ORDER BY e.sort_order ASC, e.code ASC
+		`, reqID).Scan(&allEntries).Error; err != nil {
 			recordCheckFailed("dh_entry", "查询澄清条目质量检查失败", err)
 		} else {
 			for _, ent := range allEntries {
@@ -248,7 +294,7 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 			})
 		}
 
-		// 2. 条目状态：无 stale/reopened；所有 blocking/high 条目必须 clarified && applied && !awaiting_reply
+		// 2. 条目状态：忽略已撤回（dismissed）；其余无 stale/reopened；所有 blocking/high 条目必须 clarified && applied && !awaiting_reply
 		type entryCheck struct {
 			Code          string
 			Severity      string
@@ -257,10 +303,13 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 			Applied       bool
 		}
 		var entries []entryCheck
-		if err := db.Raw(`SELECT code, severity, state, awaiting_reply, applied FROM v_entry_state WHERE req_id = ?`, reqID).Scan(&entries).Error; err != nil {
+		if err := db.Raw(`SELECT code, severity, state, awaiting_reply, applied FROM v_entry_state WHERE req_id = ? AND state <> 'dismissed'`, reqID).Scan(&entries).Error; err != nil {
 			recordCheckFailed("v_entry_state", "查询澄清条目状态失败", err)
 		} else {
 			for _, e := range entries {
+				if e.State == "dismissed" {
+					continue
+				}
 				if e.State == "stale" || e.State == "reopened" {
 					res.Missing = append(res.Missing, GateIssue{
 						Severity: "hard", Type: "stale_entry", Target: e.Code,

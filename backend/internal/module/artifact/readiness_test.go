@@ -39,6 +39,7 @@ func newTestArtifactService(t *testing.T) (*Service, *gorm.DB) {
 			target_repo_id TEXT NOT NULL DEFAULT '',
 			target_branch TEXT NOT NULL DEFAULT '',
 			risk_level TEXT NOT NULL DEFAULT 'standard',
+			archived_at DATETIME,
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL
 		);`,
@@ -111,6 +112,22 @@ func newTestArtifactService(t *testing.T) (*Service, *gorm.DB) {
 			sort_order INTEGER NOT NULL DEFAULT 0,
 			rev INTEGER NOT NULL DEFAULT 1,
 			updated_at DATETIME NOT NULL
+		);`,
+		`CREATE TABLE dh_resolution (
+			id TEXT PRIMARY KEY,
+			req_id TEXT NOT NULL,
+			entry_id TEXT,
+			question_id TEXT,
+			conclusion TEXT NOT NULL,
+			evidence TEXT DEFAULT '',
+			source_refs TEXT NOT NULL DEFAULT '[]',
+			resolved_by TEXT NOT NULL,
+			actor_role TEXT NOT NULL DEFAULT 'product',
+			base_rev INTEGER,
+			base_hash TEXT,
+			supersedes TEXT,
+			action TEXT NOT NULL DEFAULT 'resolved',
+			resolved_at DATETIME NOT NULL
 		);`,
 		`CREATE TABLE dh_entry_state_backing (
 			entry_id TEXT PRIMARY KEY,
@@ -816,5 +833,225 @@ func TestGetReadiness_TraceabilityMatrix(t *testing.T) {
 	}
 	if byCode["CP-4"].Status != "blocked" || byCode["CP-4"].Blocker == "" {
 		t.Fatalf("expected CP-4 blocked with blocker, got %+v", byCode["CP-4"])
+	}
+}
+
+func TestDismissedAndReopenedEntry_GatePlanInputAndReadiness(t *testing.T) {
+	svc, db := newTestArtifactService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	seedReq(t, db, "req_dis", "REQ-DIS", model.RiskLight, model.StageFreeze)
+	seedArtifactAndBlock(t, db, "art_dis_spec", "req_dis", "req_spec", model.StageClarify, []model.Block{
+		{ID: "blk_dis_r1", Anchor: "rules.1", ContentMD: "confirmed rule", Origin: model.OriginConfirmed},
+		{ID: "blk_dis_ac1", Anchor: "ac.1", ContentMD: "confirmed ac", Origin: model.OriginConfirmed},
+	})
+
+	// 变更点绑定到高危条目 e_dis（初始处于 dismissed，且模拟 awaiting_reply=1, applied=0 验证绝不误拦）
+	if err := db.Exec(`
+		INSERT INTO dh_change_point (id, req_id, entry_id, code, type, req_text, current_, target, gap, created_at)
+		VALUES ('cp_dis', 'req_dis', 'e_dis', 'CP-DIS-1', 'modify', 'Legacy export toggle', 'old', 'new', 'gap', ?)
+	`, now).Error; err != nil {
+		t.Fatalf("insert cp_dis: %v", err)
+	}
+	if err := db.Exec(`
+		INSERT INTO dh_entry (id, req_id, code, group_key, severity, title, kind, body_md, sort_order, rev, updated_at)
+		VALUES ('e_dis', 'req_dis', 'R-DIS-1', '导出模块', 'blocking', '旧版导出开关是否保留', 'requirement', '现状：旧开关存在\n影响：配置项\n待确认：是否移除？', 1, 1, ?)
+	`, now).Error; err != nil {
+		t.Fatalf("insert e_dis: %v", err)
+	}
+	if err := db.Exec(`
+		INSERT INTO dh_entry_state_backing (entry_id, req_id, code, group_key, severity, state, awaiting_reply, applied)
+		VALUES ('e_dis', 'req_dis', 'R-DIS-1', '导出模块', 'blocking', 'dismissed', 1, 0)
+	`).Error; err != nil {
+		t.Fatalf("insert e_dis state: %v", err)
+	}
+	// 两条 dismissed 决议，验证 BuildPlanInput 取最新一条的撤回理由与证据
+	if err := db.Exec(`
+		INSERT INTO dh_resolution (id, req_id, entry_id, conclusion, evidence, resolved_by, actor_role, action, resolved_at)
+		VALUES ('res_dis_old', 'req_dis', 'e_dis', '初版撤回理由', 'old evidence', 'pm_1', 'product', 'dismissed', ?),
+		       ('res_dis_new', 'req_dis', 'e_dis', '需求范围已移除旧版导出开关', 'PRD v2 §3.2', 'pm_2', 'product', 'dismissed', ?)
+	`, now.Add(-10*time.Minute), now).Error; err != nil {
+		t.Fatalf("insert dismissed resolutions: %v", err)
+	}
+
+	// 1. dismissed 状态：不阻塞 s2_freeze，不出现在 UnresolvedEntries，出现在 DismissedEntries，且 traceability_row 不标记为 blocked
+	freezeGate, err := svc.EvaluateGate(ctx, "req_dis", model.StageFreeze)
+	if err != nil {
+		t.Fatalf("EvaluateGate(s2_freeze) dismissed err: %v", err)
+	}
+	if !freezeGate.Passed || freezeGate.Status != model.GateStatusReady {
+		t.Fatalf("dismissed entry must NOT block s2_freeze, got passed=%v status=%s missing=%+v warnings=%+v",
+			freezeGate.Passed, freezeGate.Status, freezeGate.Missing, freezeGate.Warnings)
+	}
+	if len(freezeGate.Warnings) != 0 {
+		t.Fatalf("dismissed entry must NOT emit awaiting_reply or other warnings in s2_freeze, got %+v", freezeGate.Warnings)
+	}
+
+	planInput, err := svc.BuildPlanInput(ctx, "req_dis")
+	if err != nil {
+		t.Fatalf("BuildPlanInput dismissed err: %v", err)
+	}
+	if len(planInput.UnresolvedEntries) != 0 {
+		t.Fatalf("dismissed entry must NOT appear in UnresolvedEntries, got %+v", planInput.UnresolvedEntries)
+	}
+	if len(planInput.DismissedEntries) != 1 {
+		t.Fatalf("expected 1 entry in DismissedEntries, got %+v", planInput.DismissedEntries)
+	}
+	de := planInput.DismissedEntries[0]
+	if de.ID != "e_dis" || de.Code != "R-DIS-1" || de.State != "dismissed" ||
+		de.DismissedReason != "需求范围已移除旧版导出开关" || de.Evidence != "PRD v2 §3.2" || de.DismissedBy != "pm_2" {
+		t.Fatalf("unexpected DismissedEntries[0]: %+v", de)
+	}
+
+	readiness, err := svc.GetReadiness(ctx, "req_dis", model.StageFreeze)
+	if err != nil {
+		t.Fatalf("GetReadiness dismissed err: %v", err)
+	}
+	if len(readiness.TraceabilityRows) != 1 {
+		t.Fatalf("expected 1 traceability row, got %d", len(readiness.TraceabilityRows))
+	}
+	row := readiness.TraceabilityRows[0]
+	if row.Status == "blocked" || row.Blocker != "" {
+		t.Fatalf("dismissed entry must NOT mark traceability_row as blocked, got status=%s blocker=%q", row.Status, row.Blocker)
+	}
+	if len(row.LinkedEntries) != 1 || row.LinkedEntries[0].ID != "e_dis" || row.LinkedEntries[0].State != "dismissed" {
+		t.Fatalf("expected dismissed entry visible in linked_entries, got %+v", row.LinkedEntries)
+	}
+
+	// 2. 同一条目被 reopened 后：必须阻塞 s2_freeze，重新出现在 UnresolvedEntries，退出 DismissedEntries，并标记 traceability_row 为 blocked
+	if err := db.Exec(`
+		UPDATE dh_entry_state_backing SET state = 'reopened', awaiting_reply = 0, applied = 0 WHERE entry_id = 'e_dis'
+	`).Error; err != nil {
+		t.Fatalf("reopen e_dis state: %v", err)
+	}
+	if err := db.Exec(`
+		INSERT INTO dh_resolution (id, req_id, entry_id, conclusion, evidence, resolved_by, actor_role, action, resolved_at)
+		VALUES ('res_reopen', 'req_dis', 'e_dis', '恢复该澄清项继续确认', '', 'pm_2', 'product', 'reopened', ?)
+	`, now.Add(time.Minute)).Error; err != nil {
+		t.Fatalf("insert reopen resolution: %v", err)
+	}
+
+	reopenedGate, err := svc.EvaluateGate(ctx, "req_dis", model.StageFreeze)
+	if err != nil {
+		t.Fatalf("EvaluateGate(s2_freeze) reopened err: %v", err)
+	}
+	if reopenedGate.Passed || reopenedGate.Status != model.GateStatusBlocked {
+		t.Fatalf("reopened entry MUST block s2_freeze, got passed=%v status=%s missing=%+v",
+			reopenedGate.Passed, reopenedGate.Status, reopenedGate.Missing)
+	}
+	foundStale := false
+	for _, m := range reopenedGate.Missing {
+		if m.Type == "stale_entry" && m.Target == "R-DIS-1" {
+			foundStale = true
+			break
+		}
+	}
+	if !foundStale {
+		t.Fatalf("expected stale_entry missing for reopened R-DIS-1, got %+v", reopenedGate.Missing)
+	}
+
+	reopenedPlan, err := svc.BuildPlanInput(ctx, "req_dis")
+	if err != nil {
+		t.Fatalf("BuildPlanInput reopened err: %v", err)
+	}
+	if len(reopenedPlan.UnresolvedEntries) != 1 || reopenedPlan.UnresolvedEntries[0].ID != "e_dis" || reopenedPlan.UnresolvedEntries[0].State != "reopened" {
+		t.Fatalf("reopened entry MUST reappear in UnresolvedEntries, got %+v", reopenedPlan.UnresolvedEntries)
+	}
+	if len(reopenedPlan.DismissedEntries) != 0 {
+		t.Fatalf("reopened entry must NOT remain in DismissedEntries, got %+v", reopenedPlan.DismissedEntries)
+	}
+
+	reopenedReadiness, err := svc.GetReadiness(ctx, "req_dis", model.StageFreeze)
+	if err != nil {
+		t.Fatalf("GetReadiness reopened err: %v", err)
+	}
+	reopenedRow := reopenedReadiness.TraceabilityRows[0]
+	if reopenedRow.Status != "blocked" || reopenedRow.Blocker == "" {
+		t.Fatalf("reopened entry MUST mark traceability_row as blocked, got status=%s blocker=%q", reopenedRow.Status, reopenedRow.Blocker)
+	}
+	if len(reopenedRow.LinkedEntries) != 1 || reopenedRow.LinkedEntries[0].State != "reopened" {
+		t.Fatalf("expected reopened state in linked_entries, got %+v", reopenedRow.LinkedEntries)
+	}
+}
+
+func TestEvaluateGate_ClarifyDismissedAndConflictWarning(t *testing.T) {
+	svc, db := newTestArtifactService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	seedReq(t, db, "req_cdis", "REQ-CDIS", model.RiskLight, model.StageClarify)
+
+	// 冲突变更点 CP-CONF 关联一条 dismissed 条目（刻意留空 body_md + general 分组，验证 s1_clarify 不报 entry_incomplete / qualitylint / conflict_unlinked，但报 conflict_entry_dismissed 软提醒）
+	if err := db.Exec(`
+		INSERT INTO dh_change_point (id, req_id, entry_id, code, type, req_text, created_at)
+		VALUES ('cp_conf', 'req_cdis', 'e_cdis', 'CP-CONF', 'conflict', 'Conflict billing rule', ?)
+	`, now).Error; err != nil {
+		t.Fatalf("insert cp_conf: %v", err)
+	}
+	if err := db.Exec(`
+		INSERT INTO dh_entry (id, req_id, code, group_key, severity, title, kind, body_md, sort_order, rev, updated_at)
+		VALUES ('e_cdis', 'req_cdis', 'R-CONF', 'general', 'high', '现网计费冲突条目', 'requirement', '', 1, 1, ?)
+	`, now).Error; err != nil {
+		t.Fatalf("insert e_cdis: %v", err)
+	}
+	if err := db.Exec(`
+		INSERT INTO dh_entry_state_backing (entry_id, req_id, code, group_key, severity, state, awaiting_reply, applied)
+		VALUES ('e_cdis', 'req_cdis', 'R-CONF', 'general', 'high', 'dismissed', 0, 0)
+	`).Error; err != nil {
+		t.Fatalf("insert e_cdis state: %v", err)
+	}
+
+	gateDis, err := svc.EvaluateGate(ctx, "req_cdis", model.StageClarify)
+	if err != nil {
+		t.Fatalf("EvaluateGate(s1_clarify) dismissed err: %v", err)
+	}
+	if !gateDis.Passed {
+		t.Fatalf("expected s1_clarify passed=true when linked entry is dismissed, got missing=%+v", gateDis.Missing)
+	}
+	foundConflictDismissed := false
+	for _, w := range gateDis.Warnings {
+		if w.Type == "conflict_entry_dismissed" && w.Target == "CP-CONF" && w.Severity == "soft" {
+			foundConflictDismissed = true
+		}
+		if w.Target == "R-CONF" {
+			t.Fatalf("dismissed entry R-CONF must NOT emit qualitylint warning, got %+v", w)
+		}
+	}
+	if !foundConflictDismissed {
+		t.Fatalf("expected soft warning conflict_entry_dismissed for CP-CONF, got warnings=%+v", gateDis.Warnings)
+	}
+
+	// 将 R-CONF 恢复为 reopened 后：entry_incomplete 与 qualitylint 恢复生效，conflict_entry_dismissed 消失
+	if err := db.Exec(`UPDATE dh_entry_state_backing SET state = 'reopened' WHERE entry_id = 'e_cdis'`).Error; err != nil {
+		t.Fatalf("reopen e_cdis: %v", err)
+	}
+	gateReopen, err := svc.EvaluateGate(ctx, "req_cdis", model.StageClarify)
+	if err != nil {
+		t.Fatalf("EvaluateGate(s1_clarify) reopened err: %v", err)
+	}
+	if gateReopen.Passed {
+		t.Fatalf("expected s1_clarify passed=false when reopened entry has empty body_md")
+	}
+	foundIncomplete := false
+	for _, m := range gateReopen.Missing {
+		if m.Type == "entry_incomplete" && m.Target == "R-CONF" {
+			foundIncomplete = true
+		}
+	}
+	if !foundIncomplete {
+		t.Fatalf("expected entry_incomplete for reopened R-CONF, got missing=%+v", gateReopen.Missing)
+	}
+	foundLint := false
+	for _, w := range gateReopen.Warnings {
+		if w.Type == "conflict_entry_dismissed" {
+			t.Fatalf("reopened conflict entry must NOT emit conflict_entry_dismissed, got %+v", w)
+		}
+		if w.Target == "R-CONF" {
+			foundLint = true
+		}
+	}
+	if !foundLint {
+		t.Fatalf("expected qualitylint warning for reopened R-CONF, got warnings=%+v", gateReopen.Warnings)
 	}
 }
