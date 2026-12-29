@@ -1,6 +1,6 @@
 ---
 name: devhub
-description: DevHub 中大型需求多角色研发协同工作流入口：配置 MCP 接入（mcp）、大需求审阅与代码接地（audit）、升版增量复审（revise）、三层质检（verify）、产品澄清结论四层复核（review-answers）、澄清回填基线与回执（apply）、技术契约设计（design）、实施计划切片（plan）、切片编码实现（impl）、测试与验收映射（test）、查询进度与门禁（status/list/show）及查看用法（help）。当用户使用 devhub 子命令、审阅大需求 PRD、复核产品澄清结论或推进 DevHub 研发流水线时激活。
+description: DevHub 中大型需求多角色研发协同工作流入口：配置 MCP 接入（mcp）、大需求审阅与代码接地（audit）、升版增量复审（revise）、澄清质检与流程查漏（verify）、产品澄清结论四层复核（review-answers）、澄清回填基线与回执（apply）、技术契约设计（design）、实施计划切片（plan）、切片编码实现（impl）、测试与验收映射（test）、查询进度与门禁（status/list/show）及查看用法（help）。当用户使用 devhub 子命令、审阅大需求 PRD、复核产品澄清结论或推进 DevHub 研发流水线时激活。
 disable-model-invocation: true
 ---
 
@@ -13,9 +13,9 @@ DevHub 是面向**中大型复杂需求**的多角色协同平台（**无 AI 完
 | 子命令 / 意图 | 必读文件 | 说明 |
 |---|---|---|
 | `mcp`（配置当前 AI 工具的远程 `/mcp` + PAT） | [references/mcp.md](./references/mcp.md) | 按 Claude Code / Codex / Cursor / Antigravity 原生格式配置 |
-| `audit`（大需求审阅、代码接地与差距表） | [references/audit.md](./references/audit.md) | 文档画像 + 4 维审阅 + Git 接地 + 防洪阀 + 业务语言三段式条目 |
+| `audit`（大需求审阅、代码接地与差距表） | [审阅手册](./references/audit.md) 和 [质检手册第 1 节](./references/apply.md) | 审阅全文并筛选澄清问题。全部批次结束后自动执行一次只读 `verify`，随审阅结果报告 |
 | `revise`（需求升版或冻结后 `v1.0→v1.1` 复审） | [references/audit.md](./references/audit.md) | 仅基于真实 Diff 增量复审，严守不改旧编号 |
-| `verify`（三层质检：格式/引用与符号/内容质量） | [references/apply.md](./references/apply.md) | 默认只读诊断，消费服务端 `quality_warnings` 核验原子性、中文分组、行号与去黑话规范 |
+| `verify`（只读质检与查漏） | [质检手册第 1 节](./references/apply.md) 和 [审阅手册步骤 3A](./references/audit.md) | 核查格式、证据与提问必要性，独立从原文反查遗漏的业务决定。仅给建议 |
 | `review-answers`（产品澄清完、落地前四层复核） | [references/review-answers.md](./references/review-answers.md) | 查漏答/含糊/跨条目与源码冲突/衍生新问题，默认只读，确认后可追问或追加新条 |
 | `apply` / `ack` / `reopen`（回填基线与回执） | [references/apply.md](./references/apply.md) | 拉取 `clarified && !awaiting_reply` 批次 → `block_apply` → `resolve_add(applied)` |
 | `design`（`s3_design` 起草接口/数据/UI 契约） | [references/design-plan.md](./references/design-plan.md) | 按四层契约自由度起草块，登记同需求上游依赖 |
@@ -29,9 +29,9 @@ DevHub 是面向**中大型复杂需求**的多角色协同平台（**无 AI 完
 
 - `devhub help` / `devhub help audit`：查看子命令速查表或单命令手册
 - `devhub mcp`：为当前 IDE/Agent 自动配置 DevHub 远程 `/mcp` + PAT 令牌
-- `devhub audit REQ-001` / `devhub audit REQ-001 @docs/prd.md`：审阅大需求并基于仓库代码接地生成差距表与澄清条目（省略 `@文件` 时自动经 `artifact_read` 拉取站点已有 PRD 原文）
+- `devhub audit REQ-001` 或 `devhub audit REQ-001 @docs/prd.md` 审阅后自动复核一次，无需再手动运行 `verify`。省略 `@文件` 时用 `artifact_read` 读取该需求站点原文。
 - `devhub revise REQ-001 @docs/prd-v2.md`：基于文档修订 Diff 做增量复审
-- `devhub verify REQ-001`：对已有澄清条目执行三层质检（引用/符号/业务语言/原子性）
+- `devhub verify REQ-001` 可单独复查站点当前版本，检查多问、问错和漏问，结果只读。
 - `devhub review-answers REQ-001`：产品澄清完成后、落地前执行四层复核（查漏答、跨条目/源码冲突与衍生新问题）
 - `devhub apply REQ-001`：拉取已澄清且无未回复追问的条目，回填 `req_spec` 块并落 `applied` 回执
 - `devhub design REQ-001` / `devhub plan REQ-001`：起草技术契约 / 生成垂直切片实施计划
@@ -51,7 +51,7 @@ DevHub 是面向**中大型复杂需求**的多角色协同平台（**无 AI 完
 ## 全局硬红线（全工作流唯一基准）
 
 1. **人机平等、绝不覆盖人工产出**：Web 端与终端 `devhub-cli` 同样拥有完整读写权。遇到 `origin = human / confirmed` 的块或人工已标的 `applied` / `claimed` 工位时，**严禁强行覆盖或抢活**；AI 写入永远是 `origin = ai`。
-2. **不猜代码事实，不伪造漂移状态**：关于现有实现的陈述必须来自 `code_read` / `code_symbol` 的实际返回；`drift_status = unprobed` 不能当作 `clean`。
+2. **不猜代码事实，不伪造漂移状态**：关于现有实现的陈述须有 `code_read` 的实际返回、已核实的符号证据或实际读取的本地源码和版本依据。只读复核禁止调用会写入证据的 `code_symbol`；`drift_status = unprobed` 不能当作 `clean`。
 3. **不越权评审与推进**：AI 永不调用 `review_submit` 评审自己，永不调用 `stage_advance` 推进阶段或冻结基线；阶段流转只能由人经门禁触发。
 4. **不跨需求引用，不绕过并发锁**：需求间零依赖边；所有写入必须带 `expect_rev` 或 `base_rev + base_hash` / `resolution_id`，冲突时读最新版并汇报差异，绝不硬写覆盖。
 5. **批量部分失败必逐项核对 + 写入必回读**：`clarify_upsert` / `resolve_add` / `block_apply` 返回 `{ok_count, failed_count, results[]}` 时，必须逐项检查 `results[].ok`；批量写入后必须调用 `req_inspect` 抽样回读，核验核心字段非空、换行未双转义、`group_key` 未意外落入 `general`。
