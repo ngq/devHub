@@ -1,6 +1,6 @@
 <template>
   <div class="h-dvh flex flex-col overflow-hidden">
-    <!-- Integrated Top View Switcher (业务澄清 | 待核实 N | 来源覆盖 N) -->
+    <!-- Integrated Top View Switcher (业务澄清 | 待核实 N | 来源覆盖 N | 复审差异 N) -->
     <div
       class="shrink-0 px-4 py-2 flex items-center justify-between flex-wrap gap-2"
       style="background: var(--surface-0); border-bottom: 1px solid var(--rule)"
@@ -20,7 +20,7 @@
           @click="switchView('clarify')"
         >
           <span>业务澄清</span>
-          <span class="mono text-[11px] opacity-75">{{ clarifiedCount }}/{{ entries.length }}</span>
+          <span class="mono text-[11px] opacity-75">{{ clarifiedCount }}/{{ activeEntriesCount }}</span>
         </button>
         <button
           type="button"
@@ -62,6 +62,26 @@
             {{ sourceCoverageItems.length }}
           </span>
         </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeView === 'reaudit'"
+          class="view-tab-btn"
+          :class="{ 'is-active': activeView === 'reaudit' }"
+          @click="switchView('reaudit')"
+        >
+          <span>复审差异</span>
+          <span
+            class="mono text-[11px] px-1.5 rounded-full"
+            :style="
+              reauditPendingCount > 0
+                ? { background: 'var(--alert-warn-bg)', color: 'var(--dot-open)' }
+                : { opacity: '0.7' }
+            "
+          >
+            {{ reauditPendingCount }}
+          </span>
+        </button>
       </div>
 
       <div class="flex items-center flex-wrap gap-2">
@@ -70,7 +90,7 @@
           <div class="w-[72px] h-1.5 rounded-full overflow-hidden" style="background: var(--surface-2)">
             <div class="h-full transition-all" :style="{ width: `${progressPercent}%`, background: 'var(--accent)' }" />
           </div>
-          <span class="mono">{{ clarifiedCount }}/{{ entries.length }}</span>
+          <span class="mono">{{ clarifiedCount }}/{{ activeEntriesCount }}</span>
           <span v-if="awaitingCount > 0" class="dh-tag dh-tag--awaiting">
             <span class="dh-tag__dot" />{{ awaitingCount }} 待回复
           </span>
@@ -125,6 +145,15 @@
       @refresh="refreshSourceCoverage"
     />
 
+    <!-- Incremental Reaudit Diff Sub-View -->
+    <ReauditDiffPanel
+      v-else-if="activeView === 'reaudit'"
+      :req-id="reqId"
+      :req-key="currentReqKey"
+      @merged="handleReauditMerged"
+      @pending-count="reauditPendingCount = $event"
+    />
+
     <!-- Default Clarify Workbench View -->
     <template v-else>
     <!-- Horizontal Group Rail (spec-clarify style) -->
@@ -141,7 +170,7 @@
         @click="selectedGroup = ''"
       >
         <span>全部</span>
-        <span class="mono text-[11px] opacity-75">{{ clarifiedCount }}/{{ entries.length }}</span>
+        <span class="mono text-[11px] opacity-75">{{ clarifiedCount }}/{{ activeEntriesCount }}</span>
       </button>
       <button
         v-for="g in groups"
@@ -245,7 +274,10 @@
             v-for="item in filteredEntries"
             :key="item.entry_id"
             class="queue-item"
-            :class="{ 'is-selected': selectedEntry?.entry_id === item.entry_id }"
+            :class="{
+              'is-selected': selectedEntry?.entry_id === item.entry_id,
+              'opacity-75': item.state === 'dismissed',
+            }"
             @click="selectEntry(item)"
           >
             <div class="flex items-center justify-between gap-1.5">
@@ -268,13 +300,37 @@
               </div>
             </div>
             <div class="text-[13px] font-medium leading-snug">{{ item.title }}</div>
+            <div
+              v-if="item.state === 'dismissed' && item.dismissed_reason"
+              class="text-[11.5px] truncate"
+              style="color: var(--ink-3)"
+              :title="item.dismissed_reason"
+            >
+              撤回理由：{{ item.dismissed_reason }}
+            </div>
             <div class="flex items-center flex-wrap gap-1 mt-0.5">
               <span class="dh-tag">{{ item.group_key || 'general' }}</span>
               <span v-if="item.awaiting_reply" class="dh-tag dh-tag--awaiting">
                 <span class="dh-tag__dot" />待回复
               </span>
               <span v-if="item.applied" class="dh-tag dh-tag--applied">已落地</span>
-              <span class="mono text-[10px] ml-auto" style="color: var(--ink-4)">rev {{ item.rev }}</span>
+              <button
+                v-if="item.state === 'dismissed'"
+                type="button"
+                class="dh-btn dh-btn--ghost h-[22px] px-1.5 text-[11px] ml-auto"
+                :disabled="submitting"
+                @click.stop="restoreDismissedEntry(item)"
+              >
+                <RotateCcw :size="11" />
+                <span>恢复（重开）</span>
+              </button>
+              <span
+                class="mono text-[10px]"
+                :class="item.state === 'dismissed' ? '' : 'ml-auto'"
+                style="color: var(--ink-4)"
+              >
+                rev {{ item.rev }}
+              </span>
             </div>
           </div>
         </div>
@@ -365,6 +421,26 @@
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                v-if="selectedEntry.state === 'dismissed'"
+                type="button"
+                class="dh-btn dh-btn--primary dh-btn--sm"
+                :disabled="submitting"
+                @click="restoreDismissedEntry(selectedEntry)"
+              >
+                <RotateCcw :size="13" />
+                <span>恢复（重开）</span>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="dh-btn dh-btn--sm"
+                title="将该条目标记为已撤回（不计入待处理和门禁阻断，随时可恢复）"
+                @click="openDismissModal"
+              >
+                <ArchiveX :size="13" />
+                <span>撤回</span>
+              </button>
               <button type="button" class="dh-btn dh-btn--sm" :disabled="selectedIndex <= 0" @click="stepEntry(-1)">
                 <ChevronLeft :size="14" />
                 <span>上一条</span>
@@ -379,6 +455,40 @@
                 <ChevronRight :size="14" />
               </button>
             </div>
+          </div>
+
+          <!-- Dismissed Rationale Banner with One-Click Restore -->
+          <div
+            v-if="selectedEntry.state === 'dismissed'"
+            class="dh-alert flex items-start justify-between flex-wrap gap-3"
+            style="border-left-color: var(--dot-muted); background: var(--surface-1)"
+          >
+            <div class="min-w-0 flex-1 flex flex-col gap-1">
+              <div class="flex items-center gap-2">
+                <span class="dh-tag dh-tag--dismissed">
+                  <span class="dh-tag__dot" />已撤回
+                </span>
+                <span class="text-[12.5px] font-semibold" style="color: var(--ink)">
+                  该澄清条目已撤回，不计入待处理队列与阶段门禁
+                </span>
+              </div>
+              <div class="text-[12.5px] leading-relaxed" style="color: var(--ink-2)">
+                <strong style="color: var(--ink-3)">撤回理由：</strong>
+                {{ dismissedRationale.conclusion || '未填写撤回理由' }}
+              </div>
+              <div v-if="dismissedRationale.evidence" class="text-[12px] mono" style="color: var(--ink-3)">
+                依据：{{ dismissedRationale.evidence }}
+              </div>
+            </div>
+            <button
+              type="button"
+              class="dh-btn dh-btn--sm shrink-0"
+              :disabled="submitting"
+              @click="restoreDismissedEntry(selectedEntry)"
+            >
+              <RotateCcw :size="13" />
+              <span>恢复（重开）</span>
+            </button>
           </div>
 
           <!-- Problem Body (Rendered Markdown + Source Ref Preview) -->
@@ -811,6 +921,52 @@
     </div>
     </template>
 
+    <!-- Dismiss Entry Dialog -->
+    <UiDialog :open="dismissModalOpen" title="撤回澄清条目" @update:open="dismissModalOpen = $event">
+      <form class="flex flex-col gap-3.5" @submit.prevent="submitDismissEntry">
+        <div
+          v-if="selectedEntry"
+          class="px-3 py-2 rounded-[var(--radius)] text-[12.5px] flex items-center gap-2"
+          style="background: var(--surface-1); border: 1px solid var(--rule)"
+        >
+          <span class="mono font-semibold" style="color: var(--accent)">{{ selectedEntry.code }}</span>
+          <span class="truncate" style="color: var(--ink)">{{ selectedEntry.title }}</span>
+        </div>
+        <p class="m-0 text-[12.5px] leading-relaxed" style="color: var(--ink-3)">
+          撤回后该条目将移至「已撤回」列表，不再阻断待处理队列与阶段门禁；如需继续确认可随时一键恢复。
+        </p>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">撤回理由 *</label>
+          <textarea
+            v-model="dismissReason"
+            class="dh-textarea"
+            rows="3"
+            placeholder="请说明为何撤回该澄清项（如：PRD 原文已删除相关需求、与另一条目重复、或经代码核实属误报）…"
+          />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">佐证依据（选填）</label>
+          <input
+            v-model="dismissEvidence"
+            class="dh-input"
+            placeholder="相关源码路径、PRD 段落或会议结论链接"
+          />
+        </div>
+        <div class="flex justify-end gap-2 mt-1">
+          <button type="button" class="dh-btn" :disabled="dismissing" @click="dismissModalOpen = false">
+            取消
+          </button>
+          <button
+            type="submit"
+            class="dh-btn dh-btn--primary"
+            :disabled="dismissing || !dismissReason.trim()"
+          >
+            {{ dismissing ? '撤回中…' : '确认撤回' }}
+          </button>
+        </div>
+      </form>
+    </UiDialog>
+
     <!-- Manual Create Clarify Entry Dialog -->
     <UiDialog :open="createModalOpen" title="手动新建澄清条目" @update:open="createModalOpen = $event">
       <div class="flex flex-col gap-3">
@@ -931,6 +1087,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { diffLines } from 'diff';
 import {
+  ArchiveX,
   Check,
   CheckCheck,
   ChevronLeft,
@@ -938,6 +1095,7 @@ import {
   FileCode2,
   FileText,
   Plus,
+  RotateCcw,
   Sparkles,
 } from 'lucide-vue-next';
 import {
@@ -957,13 +1115,15 @@ import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
 import VerificationPanel from '@/components/VerificationPanel.vue';
 import SourceCoveragePanel from '@/components/SourceCoveragePanel.vue';
+import ReauditDiffPanel from '@/components/ReauditDiffPanel.vue';
 
 const route = useRoute();
 const router = useRouter();
 const app = useAppStore();
 const reqId = computed(() => String(route.params.reqId || ''));
 
-const activeView = ref<'clarify' | 'verifications' | 'source_coverage'>('clarify');
+const activeView = ref<'clarify' | 'verifications' | 'source_coverage' | 'reaudit'>('clarify');
+const reauditPendingCount = ref(0);
 const entries = ref<EntryState[]>([]);
 const assumptions = ref<Assumption[]>([]);
 const changePoints = ref<ChangePoint[]>([]);
@@ -992,11 +1152,16 @@ const handingOff = ref(false);
 const batchSelectedIds = ref<string[]>([]);
 
 const selectedGroup = ref('');
-const statusFilter = ref<'pending' | 'open' | 'stale' | 'awaiting' | 'clarified' | 'all'>('pending');
+const statusFilter = ref<'pending' | 'open' | 'stale' | 'awaiting' | 'clarified' | 'dismissed' | 'all'>('pending');
 const severityFilter = ref('');
 const appliedFilter = ref('');
 const keyword = ref('');
 const searchInputRef = ref<HTMLInputElement | null>(null);
+
+const dismissModalOpen = ref(false);
+const dismissReason = ref('');
+const dismissEvidence = ref('');
+const dismissing = ref(false);
 
 const formAction = ref<'resolved' | 'comment' | 'ack_reply' | 'reopened'>('resolved');
 const formConclusion = ref('');
@@ -1039,9 +1204,21 @@ const parsedSuggestions = computed(() => parseEntrySuggestions(selectedEntry.val
 const candidateOptions = computed(() => parsedSuggestions.value.options);
 const renderedBodyMd = computed(() => parsedSuggestions.value.bodyWithoutSuggestions);
 
+const currentReqKey = computed(() => app.getReqById(reqId.value)?.key || '');
+
 const currentReqTitle = computed(() => {
   const r = app.getReqById(reqId.value);
   return r ? `${r.key} · ${r.title}` : '';
+});
+
+const dismissedRationale = computed(() => {
+  const latestDismissed = [...resolutions.value]
+    .reverse()
+    .find((r) => r.action === 'dismissed');
+  return {
+    conclusion: selectedEntry.value?.dismissed_reason || latestDismissed?.conclusion || '',
+    evidence: latestDismissed?.evidence || '',
+  };
 });
 
 const prdExcerpt = computed(() =>
@@ -1081,20 +1258,23 @@ const groups = computed(() => {
   for (const e of entries.value) {
     const k = e.group_key || 'general';
     const cur = map.get(k) || { key: k, total: 0, done: 0 };
-    cur.total++;
-    if (e.state === 'clarified') cur.done++;
+    if (e.state !== 'dismissed') {
+      cur.total++;
+      if (e.state === 'clarified') cur.done++;
+    }
     map.set(k, cur);
   }
   return Array.from(map.values());
 });
 
+const activeEntriesCount = computed(() => entries.value.filter((e) => e.state !== 'dismissed').length);
 const clarifiedCount = computed(() => entries.value.filter((e) => e.state === 'clarified').length);
 const unappliedClarifiedCount = computed(
   () => entries.value.filter((e) => e.state === 'clarified' && !e.applied).length,
 );
-const awaitingCount = computed(() => entries.value.filter((e) => e.awaiting_reply).length);
+const awaitingCount = computed(() => entries.value.filter((e) => e.state !== 'dismissed' && e.awaiting_reply).length);
 const progressPercent = computed(() =>
-  entries.value.length ? Math.round((clarifiedCount.value / entries.value.length) * 100) : 0,
+  activeEntriesCount.value ? Math.round((clarifiedCount.value / activeEntriesCount.value) * 100) : 0,
 );
 const unverifiedAssumptions = computed(
   () => assumptions.value.filter((a) => a.status === 'unverified').length,
@@ -1106,12 +1286,37 @@ const sourceCoverageWarningCount = computed(
   () => sourceCoverageItems.value.filter((s) => s.status === 'unreadable' || s.status === 'unchecked').length,
 );
 
-function switchView(view: 'clarify' | 'verifications' | 'source_coverage') {
+function switchView(view: 'clarify' | 'verifications' | 'source_coverage' | 'reaudit') {
   activeView.value = view;
   const nextQuery: Record<string, any> = { ...route.query };
   if (view === 'clarify') delete nextQuery.tab;
   else nextQuery.tab = view;
   router.replace({ query: nextQuery });
+}
+
+async function loadReauditPendingCount() {
+  if (!reqId.value) {
+    reauditPendingCount.value = 0;
+    return;
+  }
+  try {
+    const preview = await devhubApi.previewReaudit(reqId.value);
+    const latestId = preview.latest_batch?.id || preview.batches?.[0]?.id;
+    if (!latestId) {
+      reauditPendingCount.value = 0;
+      return;
+    }
+    const detail = await devhubApi.getReviewBatch(latestId);
+    reauditPendingCount.value = (detail.candidates || []).filter(
+      (c) => c.action !== 'keep' && c.merge_status === 'pending',
+    ).length;
+  } catch {
+    reauditPendingCount.value = 0;
+  }
+}
+
+async function handleReauditMerged() {
+  await Promise.all([loadData(selectedEntry.value?.entry_id), app.refreshReqs()]);
 }
 
 async function refreshVerifications() {
@@ -1168,11 +1373,12 @@ function matchesSecondary(e: EntryState) {
 
 function matchesStatus(e: EntryState, tab: string) {
   if (tab === 'all') return true;
-  if (tab === 'pending') return e.state !== 'clarified' || e.awaiting_reply;
+  if (tab === 'pending') return e.state !== 'dismissed' && (e.state !== 'clarified' || e.awaiting_reply);
   if (tab === 'open') return e.state === 'open' || e.state === 'reopened';
   if (tab === 'stale') return e.state === 'stale';
-  if (tab === 'awaiting') return e.awaiting_reply;
+  if (tab === 'awaiting') return e.state !== 'dismissed' && e.awaiting_reply;
   if (tab === 'clarified') return e.state === 'clarified';
+  if (tab === 'dismissed') return e.state === 'dismissed';
   return true;
 }
 
@@ -1185,6 +1391,7 @@ const statusTabs = computed(() => {
     { key: 'stale' as const, label: '已过期', count: count('stale') },
     { key: 'awaiting' as const, label: '待回复', count: count('awaiting') },
     { key: 'clarified' as const, label: '已澄清', count: count('clarified') },
+    { key: 'dismissed' as const, label: '已撤回', count: count('dismissed') },
     { key: 'all' as const, label: '全部', count: scoped.length },
   ];
 });
@@ -1304,7 +1511,15 @@ function severityLabel(s: string) {
 }
 
 function stateLabel(s: string) {
-  return ({ open: '未澄清', clarified: '已澄清', stale: '已过期', reopened: '已重开' } as Record<string, string>)[s] || s;
+  return (
+    ({
+      open: '未澄清',
+      clarified: '已澄清',
+      stale: '已过期',
+      reopened: '已重开',
+      dismissed: '已撤回',
+    } as Record<string, string>)[s] || s
+  );
 }
 
 function actionLabel(a: string) {
@@ -1315,6 +1530,7 @@ function actionLabel(a: string) {
       ack_reply: '回复追问',
       reopened: '重新打开',
       applied: '已落地回执',
+      dismissed: '撤回条目',
     } as Record<string, string>)[a] || a
   );
 }
@@ -1394,6 +1610,7 @@ async function loadData(keepEntryId?: string) {
     changePoints.value = cpRes.items || [];
     verifications.value = vRes.items || [];
     sourceCoverageItems.value = scRes.items || [];
+    loadReauditPendingCount();
 
     // 加载需求原文（优先 #raw_prd 块，其次拼接 req_spec 全部块）供「02 原文对照」高亮展示
     const reqSpecArt = (artsRes.items || [])[0];
@@ -1539,6 +1756,68 @@ async function reloadAndRetry() {
   await submitResolution();
 }
 
+function openDismissModal() {
+  if (!selectedEntry.value) return;
+  dismissReason.value = '';
+  dismissEvidence.value = '';
+  dismissModalOpen.value = true;
+}
+
+async function submitDismissEntry() {
+  if (!selectedEntry.value || !dismissReason.value.trim()) return;
+  dismissing.value = true;
+  conflictData.value = null;
+  try {
+    const current = selectedEntry.value;
+    const res = await devhubApi.resolveEntry(current.entry_id, {
+      action: 'dismissed',
+      conclusion: dismissReason.value.trim(),
+      evidence: dismissEvidence.value.trim() || undefined,
+      base_rev: current.rev,
+      base_hash: current.content_hash,
+    });
+    if (res && res.ok === false && res.conflict) {
+      dismissModalOpen.value = false;
+      conflictData.value = res.conflict;
+      app.notify('检测到并发基线冲突，请对照差异', 'danger');
+      return;
+    }
+    dismissModalOpen.value = false;
+    dismissReason.value = '';
+    dismissEvidence.value = '';
+    app.notify(`已撤回条目 ${current.code}`);
+    const nextCandidate = filteredEntries.value.find((e) => e.entry_id !== current.entry_id);
+    await Promise.all([loadData(nextCandidate?.entry_id || current.entry_id), app.refreshReqs()]);
+  } catch (e: any) {
+    app.notify(e?.message || '撤回失败', 'danger');
+  } finally {
+    dismissing.value = false;
+  }
+}
+
+async function restoreDismissedEntry(entry: EntryState) {
+  submitting.value = true;
+  try {
+    const res = await devhubApi.resolveEntry(entry.entry_id, {
+      action: 'reopened',
+      conclusion: '恢复该澄清项继续确认',
+      base_rev: entry.rev,
+      base_hash: entry.content_hash,
+    });
+    if (res && res.ok === false && res.conflict) {
+      conflictData.value = res.conflict;
+      app.notify('检测到并发基线冲突，请先刷新后再重试', 'danger');
+      return;
+    }
+    app.notify(`已恢复条目 ${entry.code}，已回到待处理队列`);
+    await Promise.all([loadData(entry.entry_id), app.refreshReqs()]);
+  } catch (e: any) {
+    app.notify(e?.message || '恢复失败', 'danger');
+  } finally {
+    submitting.value = false;
+  }
+}
+
 async function markApplied() {
   if (!selectedEntry.value) return;
   submitting.value = true;
@@ -1666,7 +1945,7 @@ function onKeyDown(e: KeyboardEvent) {
 
 function syncViewFromQuery() {
   const tab = String(route.query.tab || '');
-  if (tab === 'verifications' || tab === 'source_coverage') {
+  if (tab === 'verifications' || tab === 'source_coverage' || tab === 'reaudit') {
     activeView.value = tab;
   } else if (tab === 'clarify' || route.query.entry) {
     activeView.value = 'clarify';
@@ -1820,5 +2099,13 @@ onUnmounted(() => {
   color: var(--ink);
   font-weight: 600;
   box-shadow: var(--shadow-pill);
+}
+.dh-tag--dismissed {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--ink-3);
+}
+.dh-tag--dismissed .dh-tag__dot {
+  background: var(--dot-muted);
 }
 </style>

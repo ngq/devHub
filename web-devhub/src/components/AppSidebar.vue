@@ -103,6 +103,21 @@
               }"
             />
           </div>
+          <div v-if="activeReq.reaudit_hint" class="flex items-center mt-1">
+            <router-link
+              :to="`/reqs/${activeReq.id}/clarify?tab=reaudit`"
+              class="dh-tag text-[10.5px] h-[20px] px-1.5 transition-opacity hover:opacity-85"
+              :class="activeReq.reaudit_hint === '建议复审' ? 'dh-tag--open' : ''"
+              :style="
+                activeReq.reaudit_hint === '建议复审'
+                  ? undefined
+                  : { background: 'var(--surface-2)', color: 'var(--ink-3)', borderColor: 'transparent' }
+              "
+              :title="reauditTooltip(activeReq)"
+            >
+              <span class="dh-tag__dot" />{{ activeReq.reaudit_hint }}
+            </router-link>
+          </div>
         </div>
 
         <nav class="flex flex-col gap-0.5" aria-label="需求阶段">
@@ -435,6 +450,23 @@ function stageIdx(key: string) {
 
 function stageLabel(key: string) {
   return STAGES.find((s) => s.key === key)?.label || key;
+}
+
+const REASON_LABELS: Record<string, string> = {
+  prd_changed: '原文变化',
+  skill_upgraded: '规则升级',
+  skill_changed: '规则升级',
+  code_changed: '代码依据变化',
+  code_drifted: '代码依据变化',
+  no_baseline: '无历史基线',
+  no_history: '无历史基线',
+};
+
+function reauditTooltip(r: ReqSummary) {
+  const hint = r.reaudit_hint || '';
+  const reasons = (r.reaudit_reasons || []).map((x) => REASON_LABELS[x] || x).filter(Boolean);
+  if (!reasons.length) return `${hint}（点击前往复审差异）`;
+  return `${hint}：${reasons.join('、')}（点击前往复审差异）`;
 }
 
 function copySkillCmd() {

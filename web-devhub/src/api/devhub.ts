@@ -79,6 +79,8 @@ export interface ReqSummary {
   residual_count: number;
   target_repo_id?: string;
   target_branch?: string;
+  reaudit_hint?: '' | '建议复审' | '尚未核实';
+  reaudit_reasons?: string[];
   updated_at: string;
 }
 
@@ -95,7 +97,8 @@ export interface EntryState {
   rev: number;
   content_hash: string;
   latest_action?: string;
-  state: 'open' | 'clarified' | 'stale' | 'reopened';
+  state: 'open' | 'clarified' | 'stale' | 'reopened' | 'dismissed';
+  dismissed_reason?: string;
   awaiting_reply: boolean;
   applied: boolean;
   latest_res_id?: string;
@@ -104,7 +107,7 @@ export interface EntryState {
 export interface Resolution {
   id: string;
   entry_id: string;
-  action: 'resolved' | 'reopened' | 'ack_reply' | 'comment' | 'applied';
+  action: 'resolved' | 'reopened' | 'ack_reply' | 'comment' | 'applied' | 'dismissed';
   conclusion?: string;
   evidence?: string;
   base_rev: number;
@@ -345,6 +348,110 @@ export interface ReadinessResponse {
   traceability_rows: TraceabilityRow[];
 }
 
+export type ReauditTargetType =
+  | 'entry'
+  | 'verification'
+  | 'source_coverage'
+  | 'change_point'
+  | 'acceptance'
+  | 'assumption';
+
+export type ReauditAction = 'keep' | 'revise' | 'dismiss' | 'review_needed' | 'add';
+
+export type ReviewBatchStatus = 'draft' | 'partial' | 'merged' | 'archived';
+
+export type ReviewMergeStatus = 'pending' | 'merged' | 'skipped' | 'conflict' | 'failed';
+
+export interface ReauditBaseline {
+  prd_hash: string;
+  skill_version: string;
+  code_commit: string;
+}
+
+export interface ReviewBatch {
+  id: string;
+  req_id: string;
+  req_version: string;
+  trigger_reasons: string[];
+  prd_hash: string;
+  skill_version: string;
+  code_commit: string;
+  status: ReviewBatchStatus;
+  summary?: any;
+  unchecked_sources?: string[];
+  created_by: number | string;
+  actor_kind: string;
+  reviewed_at: string;
+  merged_at?: string;
+  merged_by?: number | string;
+}
+
+export interface ReviewCandidate {
+  id: string;
+  batch_id: string;
+  req_id: string;
+  target_type: ReauditTargetType;
+  action: ReauditAction;
+  target_id?: string;
+  target_code?: string;
+  expect_rev: number;
+  title: string;
+  evidence?: string;
+  reason?: string;
+  before_snapshot?: any;
+  after_payload?: any;
+  owner_role: string;
+  due_stage: string;
+  impact_summary?: string;
+  merge_status: ReviewMergeStatus;
+  merged_target_id?: string;
+  merge_message?: string;
+}
+
+export interface ReviewBatchStats {
+  original_total: number;
+  keep: number;
+  revise: number;
+  dismiss: number;
+  review_needed: number;
+  unchecked: number;
+  new_by_type: Record<string, number>;
+}
+
+export interface ReauditPreview {
+  req_id: string;
+  req_version: string;
+  current_stage: string;
+  frozen: boolean;
+  baseline: ReauditBaseline;
+  latest_batch?: ReviewBatch;
+  trigger_reasons: string[];
+  recommended_hint: string;
+  existing_counts: Record<string, number>;
+  batches: ReviewBatch[];
+}
+
+export interface ReviewBatchDetail {
+  batch: ReviewBatch;
+  candidates: ReviewCandidate[];
+  stats: ReviewBatchStats;
+}
+
+export interface ReviewMergeItemResult {
+  candidate_id: string;
+  target_type: ReauditTargetType | string;
+  action: ReauditAction | string;
+  status: 'merged' | 'skipped' | 'conflict' | 'failed';
+  target_id?: string;
+  message?: string;
+}
+
+export interface ReviewMergeResponse {
+  batch: ReviewBatch;
+  candidates: ReviewCandidate[];
+  results: ReviewMergeItemResult[];
+}
+
 export interface PATRecord {
   id: string;
   user_id: number;
@@ -444,7 +551,7 @@ export const devhubApi = {
   resolveEntry: (
     entryId: string,
     payload: {
-      action: 'resolved' | 'reopened' | 'ack_reply' | 'comment' | 'applied';
+      action: 'resolved' | 'reopened' | 'ack_reply' | 'comment' | 'applied' | 'dismissed';
       conclusion?: string;
       evidence?: string;
       base_rev?: number;
@@ -570,6 +677,23 @@ export const devhubApi = {
     }>(`/devhub/reqs/${reqId}/source-coverage/batch`, { items }),
 
   getReadiness: (reqId: string) => http.get<ReadinessResponse>(`/devhub/reqs/${reqId}/readiness`),
+
+  previewReaudit: (reqId: string) =>
+    http.get<ReauditPreview>(`/devhub/reqs/${reqId}/reaudit/preview`),
+  listReviewBatches: (reqId: string) =>
+    http.get<{ items: ReviewBatch[] }>(`/devhub/reqs/${reqId}/reaudit/batches`),
+  getReviewBatch: (batchId: string) =>
+    http.get<ReviewBatchDetail>(`/devhub/reaudit/batches/${batchId}`),
+  saveReviewBatch: (reqId: string, payload: Record<string, any>) =>
+    http.post<{
+      batch: ReviewBatch;
+      candidates: ReviewCandidate[];
+      idempotent_replay?: boolean;
+    }>(`/devhub/reqs/${reqId}/reaudit/batches`, payload),
+  mergeReviewBatch: (
+    batchId: string,
+    payload: { candidate_ids: string[]; idempotency_key?: string },
+  ) => http.post<ReviewMergeResponse>(`/devhub/reaudit/batches/${batchId}/merge`, payload),
 
   checkGate: (reqId: string, stage = 's2_freeze') =>
     http.get<GateResult>(`/devhub/reqs/${reqId}/gate`, { stage }),

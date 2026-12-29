@@ -175,14 +175,29 @@
           />
         </div>
 
-        <div class="flex items-center justify-between text-[12px]" style="color: var(--ink-3)">
-          <div class="flex items-center gap-2">
+        <div class="flex items-center justify-between flex-wrap gap-2 text-[12px]" style="color: var(--ink-3)">
+          <div class="flex items-center flex-wrap gap-1.5">
             <span v-if="r.residual_count > 0" class="dh-tag dh-tag--open">
               <span class="dh-tag__dot" />{{ r.residual_count }} 条待澄清
             </span>
             <span v-else class="dh-tag dh-tag--clarified">
               <span class="dh-tag__dot" />澄清清空
             </span>
+            <router-link
+              v-if="r.reaudit_hint"
+              :to="`/reqs/${r.id}/clarify?tab=reaudit`"
+              class="dh-tag transition-opacity hover:opacity-85"
+              :class="r.reaudit_hint === '建议复审' ? 'dh-tag--open' : ''"
+              :style="
+                r.reaudit_hint === '建议复审'
+                  ? undefined
+                  : { background: 'var(--surface-2)', color: 'var(--ink-3)', borderColor: 'transparent' }
+              "
+              :title="reauditTooltip(r)"
+              @click.stop
+            >
+              <span class="dh-tag__dot" />{{ r.reaudit_hint }}
+            </router-link>
           </div>
           <div class="flex items-center gap-1" @click.stop>
             <router-link :to="`/reqs/${r.id}/clarify`" class="dh-btn dh-btn--ghost dh-btn--sm">澄清</router-link>
@@ -283,7 +298,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { AlertCircle, ArrowRight, BookOpen, GitBranch, Plus } from 'lucide-vue-next';
-import { devhubApi, STAGES } from '@/api/devhub';
+import { devhubApi, STAGES, type ReqSummary } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
 import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
@@ -340,6 +355,23 @@ function stageIdx(key: string) {
 
 function stageLabel(key: string) {
   return STAGES.find((s) => s.key === key)?.label || key;
+}
+
+const REASON_LABELS: Record<string, string> = {
+  prd_changed: '原文变化',
+  skill_upgraded: '规则升级',
+  skill_changed: '规则升级',
+  code_changed: '代码依据变化',
+  code_drifted: '代码依据变化',
+  no_baseline: '无历史基线',
+  no_history: '无历史基线',
+};
+
+function reauditTooltip(r: ReqSummary) {
+  const hint = r.reaudit_hint || '';
+  const reasons = (r.reaudit_reasons || []).map((x) => REASON_LABELS[x] || x).filter(Boolean);
+  if (!reasons.length) return `${hint}（点击前往复审差异）`;
+  return `${hint}：${reasons.join('、')}（点击前往复审差异）`;
 }
 
 function renameReq(r: { id: string; key: string; title: string }) {
