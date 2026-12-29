@@ -46,4 +46,10 @@ func (r *ClarifyRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.GET("/devhub/entries/:entry_id/resolutions", r.h.ListResolutions)
 	adminAuth.POST("/devhub/entries/:entry_id/resolve", r.h.ResolveAdd)
 	adminAuth.POST("/devhub/assumptions/:assumption_id/status", r.h.UpdateAssumptionStatus)
+	adminAuth.GET("/devhub/reqs/:id/verifications", r.h.ListVerifications)
+	adminAuth.POST("/devhub/reqs/:id/verifications/batch", r.h.BatchUpsertVerifications)
+	adminAuth.POST("/devhub/verifications/:item_id/resolve", r.h.ResolveVerification)
+	adminAuth.POST("/devhub/verifications/:item_id/escalate", r.h.EscalateVerification)
+	adminAuth.GET("/devhub/reqs/:id/source-coverage", r.h.ListSourceCoverage)
+	adminAuth.POST("/devhub/reqs/:id/source-coverage/batch", r.h.BatchUpsertSourceCoverage)
 }

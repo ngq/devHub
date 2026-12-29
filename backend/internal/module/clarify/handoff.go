@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// UpdateReq 更新需求标题与可选编号（key）。
-func (s *Service) UpdateReq(ctx context.Context, reqID, key, title string) (*model.Req, error) {
+// UpdateReq 更新需求标题、可选编号（key）与可选风险档位（risk_level）。
+func (s *Service) UpdateReq(ctx context.Context, reqID, key, title string, riskLevel ...string) (*model.Req, error) {
 	title = strings.TrimSpace(title)
 	key = strings.TrimSpace(key)
 	if title == "" {
@@ -26,6 +26,15 @@ func (s *Service) UpdateReq(ctx context.Context, reqID, key, title string) (*mod
 	}
 	if key != "" {
 		updates["key"] = key
+	}
+	if len(riskLevel) > 0 {
+		rl, err := normalizeRiskLevel(riskLevel[0], false)
+		if err != nil {
+			return nil, err
+		}
+		if rl != "" {
+			updates["risk_level"] = rl
+		}
 	}
 	if err := s.store.data.DB(ctx).Model(&model.Req{}).Where("id = ?", reqID).Updates(updates).Error; err != nil {
 		return nil, pkgerr.InternalError(fmt.Sprintf("更新需求失败: %v", err))

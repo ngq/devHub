@@ -73,11 +73,35 @@ func NewService(store *Store) *Service {
 	return &Service{store: store}
 }
 
-func (s *Service) CreateReq(ctx context.Context, workspaceID, key, title string) (*model.Req, error) {
+func normalizeRiskLevel(level string, defaultStandard bool) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(level))
+	if v == "" {
+		if defaultStandard {
+			return model.RiskStandard, nil
+		}
+		return "", nil
+	}
+	switch v {
+	case model.RiskLight, model.RiskStandard, model.RiskStrict:
+		return v, nil
+	default:
+		return "", errors.BadRequest(fmt.Sprintf("risk_level 必须为 light|standard|strict（当前为 %q）", level))
+	}
+}
+
+func (s *Service) CreateReq(ctx context.Context, workspaceID, key, title string, riskLevel ...string) (*model.Req, error) {
 	if strings.TrimSpace(workspaceID) == "" || strings.TrimSpace(key) == "" || strings.TrimSpace(title) == "" {
 		return nil, errors.BadRequest("workspace_id、key、title 不能为空")
 	}
-	return s.store.CreateReq(ctx, workspaceID, key, title)
+	rawLevel := ""
+	if len(riskLevel) > 0 {
+		rawLevel = riskLevel[0]
+	}
+	rl, err := normalizeRiskLevel(rawLevel, true)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.CreateReq(ctx, workspaceID, key, title, rl)
 }
 
 func (s *Service) ListReqs(ctx context.Context, workspaceID string) ([]ReqSummaryRow, error) {

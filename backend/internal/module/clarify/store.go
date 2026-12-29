@@ -164,6 +164,7 @@ type ReqSummaryRow struct {
 	Status        string    `json:"status"`
 	CurrentStage  string    `json:"current_stage"`
 	Version       string    `json:"version"`
+	RiskLevel     string    `json:"risk_level"`
 	ResidualCount int64     `json:"residual_count"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -187,7 +188,11 @@ func ensureJSONArray(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-func (s *Store) CreateReq(ctx context.Context, workspaceID, key, title string) (*model.Req, error) {
+func (s *Store) CreateReq(ctx context.Context, workspaceID, key, title string, riskLevel ...string) (*model.Req, error) {
+	rl := model.RiskStandard
+	if len(riskLevel) > 0 && strings.TrimSpace(riskLevel[0]) != "" {
+		rl = strings.ToLower(strings.TrimSpace(riskLevel[0]))
+	}
 	now := time.Now().UTC()
 	r := &model.Req{
 		ID:           newID("req"),
@@ -199,6 +204,7 @@ func (s *Store) CreateReq(ctx context.Context, workspaceID, key, title string) (
 		Version:      "v0.1",
 		VersionMajor: 0,
 		VersionMinor: 1,
+		RiskLevel:    rl,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -211,7 +217,7 @@ func (s *Store) CreateReq(ctx context.Context, workspaceID, key, title string) (
 func (s *Store) ListReqs(ctx context.Context, workspaceID string) ([]ReqSummaryRow, error) {
 	var rows []ReqSummaryRow
 	sql := `
-		SELECT r.id, r.workspace_id, r.key, r.title, r.status, r.current_stage, r.version,
+		SELECT r.id, r.workspace_id, r.key, r.title, r.status, r.current_stage, r.version, r.risk_level,
 		       COALESCE(vr.residual_count, 0) AS residual_count, r.updated_at
 		FROM dh_req r
 		LEFT JOIN v_req_residual vr ON vr.req_id = r.id

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/wire"
+	"github.com/ngq/admin-platform/internal/model"
 	pkgerr "github.com/ngq/admin-platform/internal/pkg/errors"
 	gorp "github.com/ngq/gorp"
 	"github.com/ngq/gorp/framework/httpx"
@@ -44,12 +46,13 @@ func (h *Handler) CreateReq(ctx gorp.Context) {
 		WorkspaceID string `json:"workspace_id" binding:"required"`
 		Key         string `json:"key" binding:"required"`
 		Title       string `json:"title" binding:"required"`
+		RiskLevel   string `json:"risk_level"`
 	}
 	if err := ctx.Bind(&req); err != nil {
 		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
 		return
 	}
-	r, err := h.svc.CreateReq(ctx.Context(), req.WorkspaceID, req.Key, req.Title)
+	r, err := h.svc.CreateReq(ctx.Context(), req.WorkspaceID, req.Key, req.Title, req.RiskLevel)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return
@@ -68,14 +71,15 @@ func (h *Handler) GetReq(ctx gorp.Context) {
 
 func (h *Handler) UpdateReq(ctx gorp.Context) {
 	var req struct {
-		Key   string `json:"key"`
-		Title string `json:"title" binding:"required"`
+		Key       string `json:"key"`
+		Title     string `json:"title" binding:"required"`
+		RiskLevel string `json:"risk_level"`
 	}
 	if err := ctx.Bind(&req); err != nil {
 		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
 		return
 	}
-	r, err := h.svc.UpdateReq(ctx.Context(), ctx.Param("id"), req.Key, req.Title)
+	r, err := h.svc.UpdateReq(ctx.Context(), ctx.Param("id"), req.Key, req.Title, req.RiskLevel)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return
@@ -276,6 +280,126 @@ func (h *Handler) BatchUpsert(ctx gorp.Context) {
 	}
 	in.ReqID = ctx.Param("id")
 	res, err := h.svc.BatchUpsert(ctx.Context(), in)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func actorIDFromContext(ctx gorp.Context) string {
+	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
+		return fmt.Sprintf("u:%d", claims.SubjectID)
+	}
+	if v, ok := ctx.Get("username"); ok {
+		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func (h *Handler) ListVerifications(ctx gorp.Context) {
+	list, err := h.svc.ListVerifications(
+		ctx.Context(),
+		ctx.Param("id"),
+		ctx.Query("status"),
+		ctx.Query("owner_role"),
+		ctx.Query("due_stage"),
+	)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) BatchUpsertVerifications(ctx gorp.Context) {
+	var req struct {
+		Items []model.VerificationItem `json:"items"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	res, err := h.svc.BatchUpsertVerifications(ctx.Context(), ctx.Param("id"), req.Items)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) ResolveVerification(ctx gorp.Context) {
+	var req struct {
+		Status   string `json:"status" binding:"required"`
+		Result   string `json:"result"`
+		Evidence string `json:"evidence"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	item, err := h.svc.ResolveVerification(
+		ctx.Context(),
+		ctx.Param("item_id"),
+		req.Status,
+		req.Result,
+		req.Evidence,
+		actorIDFromContext(ctx),
+	)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, item)
+}
+
+func (h *Handler) EscalateVerification(ctx gorp.Context) {
+	var req struct {
+		GroupKey string `json:"group_key"`
+		Severity string `json:"severity"`
+		Title    string `json:"title"`
+		BodyMD   string `json:"body_md"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	res, err := h.svc.EscalateVerification(
+		ctx.Context(),
+		ctx.Param("item_id"),
+		req.GroupKey,
+		req.Severity,
+		req.Title,
+		req.BodyMD,
+		actorIDFromContext(ctx),
+	)
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, res)
+}
+
+func (h *Handler) ListSourceCoverage(ctx gorp.Context) {
+	list, err := h.svc.ListSourceCoverage(ctx.Context(), ctx.Param("id"))
+	if err != nil {
+		httpx.Error(ctx, err)
+		return
+	}
+	httpx.Success(ctx, map[string]any{"items": list})
+}
+
+func (h *Handler) BatchUpsertSourceCoverage(ctx gorp.Context) {
+	var req struct {
+		Items []model.SourceCoverage `json:"items"`
+	}
+	if err := ctx.Bind(&req); err != nil {
+		httpx.Error(ctx, pkgerr.BadRequest("请求参数错误"))
+		return
+	}
+	res, err := h.svc.BatchUpsertSourceCoverage(ctx.Context(), ctx.Param("id"), req.Items)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return
