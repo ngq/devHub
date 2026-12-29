@@ -1,4 +1,4 @@
-# MCP 21 工具契约与多客户端接入指南（mcp / status / list / show）
+# MCP 24 工具契约与多客户端接入指南（mcp / status / list / show）
 
 > 定位：DevHub 远程 Streamable HTTP `/mcp` 的唯一权威工具速查、字段契约与客户端 PAT 配置手册。
 
@@ -27,7 +27,7 @@ DevHub 远程 MCP 统一走 **Streamable HTTP `/mcp` + 绑定账号的 PAT 令�
 
 ---
 
-## 2. 21 个高内聚 MCP 工具速查
+## 2. 24 个高内聚 MCP 工具速查
 
 | 分组 | 工具名 | 所需 Scope | 核心用途与约束 |
 |---|---|---|---|
@@ -35,17 +35,20 @@ DevHub 远程 MCP 统一走 **Streamable HTTP `/mcp` + 绑定账号的 PAT 令�
 | | `req_create` | `write` | 创建新需求（支持省略 `workspace_id` 默认取首个工作区、可选 `risk_level`: `light\|standard\|strict` 默认 `standard`、可选 `prd_md` 自动初始化 `#raw_prd`；严格拒绝未知字段） |
 | | `ctx_pack_get` | `read` | 获取裁剪版不可变上下文包（`req_id`, `stage`, `include?`, `exclude?`） |
 | | `artifact_read` | `read` | 列产物，或按 `artifact_id` + `anchors[]` 选择性读块 |
-| | `req_inspect` | `read` | 一次查询多视图（支持传 `req_id` 或编号如 `REQ-002`；`overview` 含 `risk_level`；支持 `entries`/`verifications`/`source_coverage`/`impl_tasks` 等视图并返回 `groups` 分组统计） |
+| | `req_inspect` | `read` | 一次查询多视图（支持传 `req_id` 或编号如 `REQ-002`；`overview` 含 `risk_level` 与 `reaudit_hint`；`entries` 含 `dismissed` 条目与撤回理由；支持 `reaudit`/`verifications`/`source_coverage`/`impl_tasks` 等视图并返回 `groups` 分组统计） |
 | | `repo_list` | `read` | 列工作区仓库、HEAD 缓存与探测模式 |
 | **Git 探测与接地** | `code_read` | `read` | 白名单只读沙箱读指定 `commit:path` 源码（带 `max_bytes` 截断） |
 | | `code_symbol` | `write` | 提取符号证据哈希并缓存至 `dh_code_fact`；**支持客户端直报模式**（传 `snippet_hash` / `evidence_hash` + `line_start` 直接入库，无需服务端挂载源码） |
 | | `drift_check` | `write` / `advance` | 执行两级漂移探测（`action="check"`）；或人工豁免 `file` 级漂移（`action="waive"`） |
-| **澄清、核实与计划** | `clarify_upsert` | `write` | 批量写入接地/差距表/条目/问题/假设/决策（严格字段校验，拒绝未知字段，逐项返回 `results[].ok`） |
-| | `resolve_add` | `write` / `comment` | 提交结论/撤回/已答复/评论/已合入回执（`resolved\|reopened\|ack_reply\|comment\|applied`，强制带基线令牌） |
+| **澄清、核实与计划** | `clarify_upsert` | `write` | 批量写入接地/差距表/条目/问题/假设/决策（严格字段校验，支持可选 `idempotency_key` 幂等回执，拒绝未知字段，逐项返回 `results[].ok`） |
+| | `resolve_add` | `write` / `comment` | 提交结论/重开/已答复/评论/撤回留痕/已合入回执（`resolved\|reopened\|ack_reply\|comment\|applied\|dismissed`，支持基线令牌；`dismissed` 必带撤回理由） |
 | | `verification_upsert` | `write` | 批量创建/更新待核实事项（`dh_verification_item`，支持 `REQ-xxx` 编号；省略 `code` 自动生成 `V1`/`V2`…；严格拒绝未知字段） |
 | | `verification_resolve` | `write` | 核实闭环或升级为产品澄清条目（`action`: `verified\|not_applicable\|stale\|open\|escalate`；严格拒绝未知字段） |
 | | `source_coverage_upsert` | `write` | 批量登记来源段落/表格/图示/附件的覆盖状态（`dh_source_coverage`，支持 `REQ-xxx` 编号；严格拒绝未知字段） |
 | | `impl_task_upsert` | `write` | 写入垂直切片任务与依赖（支持完整 13 业务字段 + Kahn 环检测 + 严格拒绝未知字段） |
+| **增量复审** | `reaudit_preview` | `read` | 只读计算当前基线（`prd_hash`/`skill_version`/`code_commit`）、已接地代码漂移与触发原因，返回最新批次、提示文案与资产计数（AI 与人工均可用） |
+| | `reaudit_save` | `write` | 保存复审批次与 6 类成果互斥差异候选（`dh_review_batch` + `dh_review_candidate`；AI 与人工均可用；支持 `(req_id, idempotency_key)` 幂等重放；严格拒绝未知字段） |
+| | `reaudit_merge` | `write`（**AI 硬禁止**） | 人工勾选合并复审候选（内置冻结保护、`expect_rev` 乐观锁、复审后新答复冲突检测与 `dh_idempotency_receipt` 幂等回执；AI 角色调用强制拦截） |
 | **产物与工位** | `block_apply` | `write` | 块级写入（`confirmed` 保护 + `expect_rev` 乐观锁；AI 强制 `origin=ai`） |
 | | `dep_manage` | `write` | 登记同需求上游依赖或执行基线修订 `rebase` |
 | | `work_item_action` | `write` | 领工位（`claim`）、关联已校验 commit 与 AC（`link_commit`）、提审（`submit`） |
@@ -57,10 +60,11 @@ DevHub 远程 MCP 统一走 **Streamable HTTP `/mcp` + 绑定账号的 PAT 令�
 
 ## 3. `clarify_upsert` 严格字段契约（严禁传错字段名）
 
-> 服务端已开启**未知字段拦截 + 必填字段校验**；误传 `group_name` / `statement`（用于 assumption）/ `category` 将直接报错，不再静默丢弃。
+> 服务端已开启**未知字段拦截 + 必填字段校验**；误传 `group_name` / `statement`（用于 assumption）/ `category` 将直接报错，不再静默丢弃。顶层支持可选 **`idempotency_key`**（写入 `dh_idempotency_receipt(req_id, 'clarify_upsert', idempotency_key)`，重试时直接回放首次写入回执，返回 `idempotent_replay: true`）。
 
-| 顶层数组 | 必填字段 | 完整合法字段清单与约束 |
+| 顶层字段 / 数组 | 必填字段 | 完整合法字段清单与约束 |
 |---|---|---|
+| `req_id` / `idempotency_key?` | `req_id` | `req_id`（支持 `req_xxx` 或 `REQ-xxx`）；`idempotency_key`（可选字符串，建议按批次生成防重试重复建单） |
 | `groundings[]` | `repo_id`, `commit_sha` | `id?`, `repo_id`, `commit_sha`, `read_files[]`（字符串数组）, `symbols[]`（字符串数组） |
 | `change_points[]` | `code`, `type`, `req_text` | `id?`, `entry_id?`, `code`（如 `CP-01`）, `type`（枚举：`reuse\|modify\|conflict\|add`）, `req_text`, `current`, `target`, `symbol_refs[]`, `gap`, `affects[]`, `cost_if_wrong`（`high\|medium\|low`） |
 | `entries[]` | `code`, `title`, `body_md` | `id?`, `code`（推荐按当前项目模块分配前缀编号如 `L1` / `O1`）, **`group_key`**（**不是 `group_name`**；必须从当前待审 PRD 章节与源码模块动态提炼 **2–6 字中文业务模块名**，严禁照抄示例词，中文需求严禁使用英文 key 或 `general`）, `severity`（`blocking\|high\|medium\|low`）, **`kind`**（**不是 `category`**；`requirement\|conflict\|gap\|edge_case\|security\|compat`）, `title`（≤24 字单决策标题）, `body_md`（真实换行 `\n`，含建议/现状/影响/待确认，源码放末尾括注）, `sort_order?` |
@@ -166,12 +170,64 @@ DevHub 远程 MCP 统一走 **Streamable HTTP `/mcp` + 绑定账号的 PAT 令�
 | `forbidden_paths` | 否 | 禁止修改的路径数组 |
 | `state` | 否 | `planned`（默认）\| `claimed` \| `done` \| `verified` |
 
+### 4.5 `resolve_add` 撤回留痕（`action = "dismissed"`）
+
+`resolve_add` 支持 6 种动作：`resolved | reopened | ack_reply | comment | applied | dismissed`。
+- `action = "dismissed"`（需 `write` scope）：用于将误问、已被原文明确或不再适用的澄清条目撤回留痕（退出待处理列表与冻结门禁阻塞，随时可通过 `action = "reopened"` 恢复）：
+  - 必填：`entry_id`、`action: "dismissed"`，以及 **`conclusion` 或 `evidence` 至少一项**作为撤回理由；
+  - 可选：`base_rev`、`base_hash`（启用并发乐观锁保护）；
+  - 生效后 `v_entry_state.state` 变为 `dismissed`，`req_inspect(views=["entries"])` 会返回该条目及 `dismissed_reason` / `dismissed_evidence`，确保 AI 复审时不再重复发问。
+
+### 4.6 增量复审 3 工具契约（`reaudit_preview` / `reaudit_save` / `reaudit_merge`）
+
+> 以下 3 工具全部开启 `DisallowUnknownFields()` 严格字段校验，并支持传入 `req_id` 或需求编号（如 `REQ-002`）。
+
+#### `reaudit_preview`（`read`，AI 与人工均可用）
+- 入参：`{ "req_id": "REQ-002" }`
+- 返回：`{ req_id, req_version, current_stage, frozen, baseline: { prd_hash, skill_version, code_commit }, latest_batch, trigger_reasons[], recommended_hint, existing_counts, batches[] }`
+  - `trigger_reasons` 取值：`prd_changed` | `skill_upgraded` | `code_drift`（仅已接地文件发生 `file`/`symbol` 漂移时触发）| `no_baseline`
+  - `recommended_hint`：`""` | `"建议复审"` | `"尚未核实"`
+
+#### `reaudit_save`（`write`，AI 与人工均可用）
+- 顶层入参：`{ req_id, idempotency_key?, trigger_reasons?, prd_hash?, skill_version?, code_commit?, unchecked_sources?, candidates[] }`
+- `candidates[]` 合法字段：
+
+| 字段 | 必填 | 类型 / 枚举与说明 |
+|---|---|---|
+| `target_type` | **是** | `entry` \| `verification` \| `source_coverage` \| `change_point` \| `acceptance` \| `assumption` |
+| `action` | **是** | `keep` \| `revise` \| `dismiss` \| `review_needed` \| `add` |
+| `target_id` | 否 | 既有目标主键 ID（`add` 时留空） |
+| `target_code` | 否 | 既有或拟分配编号/锚点（如 `C-01` / `V1` / `CP-01` / `ac.1` / `PRD§2.1`） |
+| `expect_rev` | 否 | 期望乐观锁版本号（对 `entry`/`acceptance` 执行 `revise`/`dismiss` 时建议填入） |
+| `title` | **是** | 候选标题摘要 |
+| `evidence` | 否 | 一手依据（原文行号、代码路径或已确认结论） |
+| `reason` | 否 | 分类判定理由 |
+| `before_snapshot` | 否 | 原记录 JSON 对象快照（省略时服务端自动从 DB 回填） |
+| `after_payload` | 否 | 拟新增或修订的结构化负载 JSON 对象 |
+| `owner_role` | 否 | 归属角色（默认 `product`） |
+| `due_stage` | 否 | 截止阶段（默认 `s2_freeze`） |
+| `impact_summary` | 否 | 影响范围摘要 |
+
+- 幂等性：按 `(req_id, idempotency_key)` 幂等去重，重放时直接返回已有批次并置 `idempotent_replay: true`。
+- 返回：`{ batch, candidates[], summary, idempotent_replay }`
+
+#### `reaudit_merge`（`write`，**AI 角色硬禁止**）
+- 硬禁止规则：当 `actor.ActorKind == "ai"` 或角色含 `"ai"` 时直接报错拒绝：
+  `"AI 角色禁止直接合并复审候选，请由产品/负责人在 DevHub Web 端「复审差异」勾选确认合并"`
+- 顶层入参：`{ "batch_id": "rb_xxx", "candidate_ids": ["rc_1", "rc_2"], "idempotency_key"?: "..." }`
+- 冲突与保护机制：
+  - **冻结保护**：需求已冻结时，对 `entry`/`acceptance` 的 `revise`/`dismiss` 标 `conflict`（提示走变更升版流程）；
+  - **乐观锁保护**：`expect_rev > 0` 与当前 DB `rev` 不一致时标 `conflict`；
+  - **复审后新答复检测**：目标 `entry` 在 `batch.reviewed_at` 之后产生新 `dh_resolution` 时标 `conflict`；
+  - **幂等回执**：提供 `idempotency_key` 时写入 `dh_idempotency_receipt(req_id, 'reaudit_merge', key)`。
+- 返回：`{ batch, candidates[], results: [{ candidate_id, target_type, action, status, target_id?, message? }] }`
+
 ---
 
 ## 5. 只读查询速查（`status / list / show`）
 
 - `req_inspect` 支持视图列表：
-  `overview`（含 `risk_level`）、`entries`（含 `groups` 分组统计）、`change_points`、`assumptions`、`decisions`、`drift`、`verifications`（待核实事项列表）、`source_coverage`（来源覆盖登记列表）、`impl_tasks`、`cp_coverage`、`ac_coverage`、`code_reviews`。
+  `overview`（含 `risk_level`、`reaudit_hint`、`reaudit_reasons`）、`entries`（含 `dismissed` 条目与 `dismissed_reason`、`groups` 分组统计）、`reaudit`（最新复审批次、基线与提示）、`change_points`、`assumptions`、`decisions`、`drift`、`verifications`（待核实事项列表）、`source_coverage`（来源覆盖登记列表）、`impl_tasks`、`cp_coverage`、`ac_coverage`、`code_reviews`。
 - `devhub status <REQ>`：调用 `req_inspect(req_id, views=["overview","entries","verifications","source_coverage","drift"])` + `gate_check(req_id, current_stage)`，汇总阶段、风险档位、条目分布、待核实计数、来源覆盖、漂移状态与门禁 `missing`，**禁止编造计数**。
 - `devhub list <REQ> [条件]`：调用 `req_inspect(req_id, views=["entries"])` 按严重度/状态/分组过滤展示。
 - `devhub show <id>`：调用 `artifact_read` 或 `req_inspect` 展示完整正文与历史记录。
