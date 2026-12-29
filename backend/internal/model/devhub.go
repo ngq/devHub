@@ -32,6 +32,40 @@ const (
 	DriftSymbol   = "symbol"
 )
 
+// 需求风险档位三态（控制门禁严格程度）。
+const (
+	RiskLight    = "light"
+	RiskStandard = "standard"
+	RiskStrict   = "strict"
+)
+
+// 门禁执行四态。
+const (
+	GateStatusReady       = "ready"
+	GateStatusBlocked     = "blocked"
+	GateStatusPending     = "pending_verification"
+	GateStatusCheckFailed = "check_failed"
+)
+
+// 核实事项状态枚举。
+const (
+	VerifyOpen          = "open"
+	VerifyVerified      = "verified"
+	VerifyEscalated     = "escalated"
+	VerifyNotApplicable = "not_applicable"
+	VerifyStale         = "stale"
+)
+
+// 来源覆盖状态枚举。
+const (
+	CoverageLinked     = "linked"
+	CoverageBackground = "background"
+	CoverageDuplicate  = "duplicate"
+	CoverageExcluded   = "excluded"
+	CoverageUnreadable = "unreadable"
+	CoverageUnchecked  = "unchecked"
+)
+
 // APIToken 个人访问令牌（dh_api_token）。
 type APIToken struct {
 	ID         string     `gorm:"column:id;primaryKey" json:"id"`
@@ -91,6 +125,7 @@ type Req struct {
 	VersionMinor int       `gorm:"column:version_minor;not null" json:"version_minor"`
 	TargetRepoID string    `gorm:"column:target_repo_id;not null;default:''" json:"target_repo_id,omitempty"`
 	TargetBranch string    `gorm:"column:target_branch;not null;default:''" json:"target_branch,omitempty"`
+	RiskLevel    string    `gorm:"column:risk_level;not null;default:'standard'" json:"risk_level"`
 	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
@@ -175,3 +210,40 @@ type GateRun struct {
 }
 
 func (GateRun) TableName() string { return "dh_gate_run" }
+
+// VerificationItem 独立于产品业务问答的「待核实事项」（dh_verification_item）。
+type VerificationItem struct {
+	ID               string     `gorm:"column:id;primaryKey" json:"id"`
+	ReqID            string     `gorm:"column:req_id;not null" json:"req_id"`
+	Code             string     `gorm:"column:code;not null" json:"code"`
+	CPID             string     `gorm:"column:cp_id;not null;default:''" json:"cp_id,omitempty"`
+	FactNeeded       string     `gorm:"column:fact_needed;not null" json:"fact_needed"`
+	RequiredMaterial string     `gorm:"column:required_material;not null;default:''" json:"required_material,omitempty"`
+	OwnerRole        string     `gorm:"column:owner_role;not null;default:'dev'" json:"owner_role"`
+	DueStage         string     `gorm:"column:due_stage;not null;default:'s2_freeze'" json:"due_stage"`
+	Impact           string     `gorm:"column:impact;not null;default:''" json:"impact,omitempty"`
+	Status           string     `gorm:"column:status;not null;default:'open'" json:"status"`
+	Result           string     `gorm:"column:result;not null;default:''" json:"result,omitempty"`
+	Evidence         string     `gorm:"column:evidence;not null;default:''" json:"evidence,omitempty"`
+	LinkedEntryID    string     `gorm:"column:linked_entry_id;not null;default:''" json:"linked_entry_id,omitempty"`
+	VerifiedBy       string     `gorm:"column:verified_by;not null;default:''" json:"verified_by,omitempty"`
+	VerifiedAt       *time.Time `gorm:"column:verified_at" json:"verified_at,omitempty"`
+	CreatedAt        time.Time  `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt        time.Time  `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (VerificationItem) TableName() string { return "dh_verification_item" }
+
+// SourceCoverage 来源段落与附件覆盖登记（dh_source_coverage）。
+type SourceCoverage struct {
+	ID         string          `gorm:"column:id;primaryKey" json:"id"`
+	ReqID      string          `gorm:"column:req_id;not null" json:"req_id"`
+	SourceKey  string          `gorm:"column:source_key;not null" json:"source_key"`
+	SourceKind string          `gorm:"column:source_kind;not null;default:'section'" json:"source_kind"`
+	Status     string          `gorm:"column:status;not null;default:'unchecked'" json:"status"`
+	CPRefs     json.RawMessage `gorm:"column:cp_refs;type:jsonb;default:'[]'" json:"cp_refs"`
+	Note       string          `gorm:"column:note;not null;default:''" json:"note,omitempty"`
+	UpdatedAt  time.Time       `gorm:"column:updated_at" json:"updated_at"`
+}
+
+func (SourceCoverage) TableName() string { return "dh_source_coverage" }
