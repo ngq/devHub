@@ -59,6 +59,14 @@ export interface AIAuditResult {
   summary: string;
 }
 
+export type RiskLevel = 'light' | 'standard' | 'strict';
+
+export const RISK_LEVELS = [
+  { key: 'light' as const, label: '轻量', desc: '小改动 / 宽松核实' },
+  { key: 'standard' as const, label: '标准', desc: '常规迭代需求' },
+  { key: 'strict' as const, label: '高风险', desc: '核心链路 / 严格门禁' },
+] as const;
+
 export interface ReqSummary {
   id: string;
   workspace_id: string;
@@ -66,6 +74,7 @@ export interface ReqSummary {
   title: string;
   status: string;
   current_stage: string;
+  risk_level?: RiskLevel;
   version: string;
   residual_count: number;
   target_repo_id?: string;
@@ -206,13 +215,123 @@ export interface DriftStatus {
   code_drift_id?: string;
 }
 
+export type VerificationStatus = 'open' | 'verified' | 'escalated' | 'not_applicable' | 'stale';
+
+export interface VerificationItem {
+  id: string;
+  req_id: string;
+  code: string;
+  cp_id?: string;
+  fact_needed: string;
+  required_material?: string;
+  owner_role: string;
+  due_stage: string;
+  impact?: string;
+  status: VerificationStatus;
+  result?: string;
+  evidence?: string;
+  linked_entry_id?: string;
+  verified_by?: number | string;
+  verified_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SourceCoverageKind = 'section' | 'attachment' | 'diagram' | 'table';
+export type SourceCoverageStatus =
+  | 'linked'
+  | 'background'
+  | 'duplicate'
+  | 'excluded'
+  | 'unreadable'
+  | 'unchecked';
+
+export interface SourceCoverageItem {
+  id: string;
+  req_id: string;
+  source_key: string;
+  source_kind: SourceCoverageKind;
+  status: SourceCoverageStatus;
+  cp_refs: string[];
+  note?: string;
+  updated_at: string;
+}
+
+export interface SourceCoverageSummary {
+  total: number;
+  linked: number;
+  background: number;
+  duplicate: number;
+  excluded: number;
+  unreadable: number;
+  unchecked: number;
+}
+
+export type GateStatus = 'ready' | 'blocked' | 'pending_verification' | 'check_failed';
+
+export interface GateSummary {
+  ready_count: number;
+  blocked_count: number;
+  pending_verify_count: number;
+  unchecked_source_count: number;
+  failed_check_count: number;
+  has_eval_targets: boolean;
+}
+
 export interface GateResult {
   req_id: string;
   stage: string;
   verdict: 'pass' | 'fail';
+  status?: GateStatus;
+  summary?: GateSummary;
   missing: Array<{ code: string; detail: string; count?: number }>;
   warnings?: Array<{ code: string; detail: string; count?: number }>;
   gate_run_id?: string;
+}
+
+export interface TraceabilityEntryRef {
+  id: string;
+  code: string;
+  title: string;
+  state: string;
+}
+
+export interface TraceabilityVerificationRef {
+  id: string;
+  code: string;
+  fact_needed: string;
+  status: string;
+  due_stage: string;
+}
+
+export interface TraceabilityTaskRef {
+  id: string;
+  code?: string;
+  seq: number;
+  title: string;
+  state: string;
+}
+
+export interface TraceabilityRow {
+  cp_id: string;
+  cp_code: string;
+  cp_type: string;
+  req_text: string;
+  linked_entries: TraceabilityEntryRef[];
+  linked_verifications: TraceabilityVerificationRef[];
+  ac_refs: string[];
+  tasks: TraceabilityTaskRef[];
+  status: 'ready' | 'blocked' | 'pending_verification' | 'reuse';
+  blocker?: string;
+}
+
+export interface ReadinessResponse {
+  req_id: string;
+  risk_level?: RiskLevel;
+  current_stage: string;
+  gate: GateResult;
+  source_coverage_summary: SourceCoverageSummary;
+  traceability_rows: TraceabilityRow[];
 }
 
 export interface PATRecord {
@@ -280,7 +399,7 @@ export const devhubApi = {
     }>(`/devhub/repos/${repoId}/file`, params),
   getLLMConfig: () => http.get<LLMConfig>('/devhub/llm-config'),
   saveLLMConfig: (payload: LLMConfig) => http.post<LLMConfig>('/devhub/llm-config', payload),
-  updateReq: (reqId: string, payload: string | { title: string; key?: string }) =>
+  updateReq: (reqId: string, payload: string | { title: string; key?: string; risk_level?: RiskLevel }) =>
     http.post<ReqSummary>(
       `/devhub/reqs/${reqId}/update`,
       typeof payload === 'string' ? { title: payload } : payload,
@@ -303,7 +422,7 @@ export const devhubApi = {
 
   listReqs: (workspaceId?: string) =>
     http.get<{ items: ReqSummary[] }>('/devhub/reqs', workspaceId ? { workspace_id: workspaceId } : undefined),
-  createReq: (payload: { workspace_id: string; key: string; title: string }) =>
+  createReq: (payload: { workspace_id: string; key: string; title: string; risk_level?: RiskLevel }) =>
     http.post<ReqSummary>('/devhub/reqs', payload),
   getReq: (reqId: string) => http.get<ReqSummary>(`/devhub/reqs/${reqId}`),
 
@@ -395,6 +514,51 @@ export const devhubApi = {
   createChangeRequest: (reqId: string, reason: string) =>
     http.post(`/devhub/reqs/${reqId}/change-requests`, { reason }),
   acceptChangeRequest: (crId: string) => http.post(`/devhub/change-requests/${crId}/accept`),
+
+  listVerifications: (
+    reqId: string,
+    params?: { status?: string; owner_role?: string; due_stage?: string },
+  ) => http.get<{ items: VerificationItem[] }>(`/devhub/reqs/${reqId}/verifications`, params),
+  batchUpsertVerifications: (reqId: string, items: Partial<VerificationItem>[]) =>
+    http.post<{
+      items?: VerificationItem[];
+      ok_count?: number;
+      failed_count?: number;
+      results?: Array<{ error?: string; ok?: boolean }>;
+    }>(`/devhub/reqs/${reqId}/verifications/batch`, { items }),
+  resolveVerification: (
+    itemId: string,
+    payload: {
+      status: 'verified' | 'not_applicable' | 'stale' | 'open';
+      result?: string;
+      evidence?: string;
+    },
+  ) => http.post<VerificationItem>(`/devhub/verifications/${itemId}/resolve`, payload),
+  escalateVerification: (
+    itemId: string,
+    payload: {
+      group_key?: string;
+      severity?: 'blocking' | 'high' | 'medium' | 'low';
+      title?: string;
+      body_md?: string;
+    },
+  ) =>
+    http.post<{ verification: VerificationItem; entry: Partial<EntryState> & { id?: string } }>(
+      `/devhub/verifications/${itemId}/escalate`,
+      payload,
+    ),
+
+  listSourceCoverage: (reqId: string) =>
+    http.get<{ items: SourceCoverageItem[] }>(`/devhub/reqs/${reqId}/source-coverage`),
+  batchUpsertSourceCoverage: (reqId: string, items: Partial<SourceCoverageItem>[]) =>
+    http.post<{
+      items?: SourceCoverageItem[];
+      ok_count?: number;
+      failed_count?: number;
+      results?: Array<{ error?: string; ok?: boolean }>;
+    }>(`/devhub/reqs/${reqId}/source-coverage/batch`, { items }),
+
+  getReadiness: (reqId: string) => http.get<ReadinessResponse>(`/devhub/reqs/${reqId}/readiness`),
 
   checkGate: (reqId: string, stage = 's2_freeze') =>
     http.get<GateResult>(`/devhub/reqs/${reqId}/gate`, { stage }),

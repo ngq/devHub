@@ -49,21 +49,7 @@
           </div>
         </div>
 
-        <div v-if="gateResult" class="dh-alert" :class="gateResult.verdict === 'pass' ? 'dh-alert--ok' : 'dh-alert--danger'">
-          <strong>
-            判定结果（{{ gateResult.stage }}）：{{ gateResult.verdict === 'pass' ? '全部通过 ✓' : '未通过 ✗' }}
-          </strong>
-          <ul v-if="gateResult.missing?.length" class="mt-2 mb-0 pl-5 text-[12.5px]">
-            <li v-for="(m, i) in gateResult.missing" :key="i">
-              <span class="mono font-semibold">[{{ m.code }}]</span> {{ m.detail }}
-            </li>
-          </ul>
-          <ul v-if="gateResult.warnings?.length" class="mt-2 mb-0 pl-5 text-[12.5px] opacity-80">
-            <li v-for="(w, i) in gateResult.warnings" :key="i">
-              <span class="mono">[WARN {{ w.code }}]</span> {{ w.detail }}
-            </li>
-          </ul>
-        </div>
+        <GateResultAlert v-if="gateResult" :gate="gateResult" />
       </div>
     </UiDialog>
 
@@ -90,6 +76,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import AppSidebar from '@/components/AppSidebar.vue';
+import GateResultAlert from '@/components/GateResultAlert.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
 import { devhubApi, STAGES, type GateResult } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
@@ -131,7 +118,11 @@ async function advance() {
   try {
     const res = await devhubApi.advanceStage(activeReqId.value, nextStage.value.key);
     gateResult.value = res;
-    if (res.verdict === 'pass') {
+    if (res.status === 'check_failed' || (res.summary?.failed_check_count ?? 0) > 0) {
+      app.notify('门禁检查执行失败，请排查下方错误项', 'danger');
+    } else if (res.status === 'pending_verification') {
+      app.notify('存在待核实项，请先完成核实后再推进', 'danger');
+    } else if (res.verdict === 'pass' && res.status !== 'blocked') {
       app.notify(`已推进至 ${nextStage.value.label}`);
       await app.refreshReqs();
     } else {

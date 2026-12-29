@@ -19,6 +19,27 @@
           class="dh-input mono h-7 py-0 px-2 text-[12px] w-[120px]"
           placeholder="编号 REQ-001"
         />
+        <div
+          class="inline-flex items-center p-0.5 rounded-[var(--radius)]"
+          style="background: var(--surface-2)"
+          role="group"
+          aria-label="风险等级"
+        >
+          <button
+            v-for="lv in RISK_LEVELS"
+            :key="lv.key"
+            type="button"
+            class="risk-seg-btn"
+            :class="{
+              'is-on': form.risk_level === lv.key,
+              'is-strict': form.risk_level === lv.key && lv.key === 'strict',
+            }"
+            :title="lv.desc"
+            @click="form.risk_level = lv.key"
+          >
+            {{ lv.label }}
+          </button>
+        </div>
         <span v-if="!app.workspaces.length" class="text-[12px]" style="color: var(--dot-danger)">
           请先前往 <router-link to="/workspace" class="underline">工作区与仓库</router-link> 创建工作区
         </span>
@@ -66,7 +87,7 @@
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ArrowLeft, Save } from 'lucide-vue-next';
-import { devhubApi } from '@/api/devhub';
+import { devhubApi, RISK_LEVELS, type RiskLevel } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import SmartDocEditor from '@/components/ui/SmartDocEditor.vue';
 
@@ -78,6 +99,7 @@ const form = reactive({
   workspace_id: app.activeWorkspaceId || '',
   key: `REQ-${String(app.reqs.length + 1).padStart(3, '0')}`,
   title: '',
+  risk_level: 'standard' as RiskLevel,
   prd_md: '',
 });
 
@@ -108,6 +130,7 @@ async function handleArchiveImport(file: File) {
       workspace_id: form.workspace_id,
       key: form.key.trim(),
       title: derivedTitle,
+      risk_level: form.risk_level,
     });
     const imported = await devhubApi.importReqDoc(created.id, file);
     if (imported.markdown?.trim()) {
@@ -142,6 +165,7 @@ async function handleCreate() {
       workspace_id: form.workspace_id,
       key: form.key.trim(),
       title: form.title.trim(),
+      risk_level: form.risk_level,
     });
     if (form.prd_md.trim()) {
       const spec = await devhubApi.ensureReqSpec(created.id);
@@ -174,3 +198,31 @@ function onKeyDown(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKeyDown));
 onUnmounted(() => window.removeEventListener('keydown', onKeyDown));
 </script>
+
+<style scoped>
+.risk-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--motion);
+}
+.risk-seg-btn:hover {
+  color: var(--ink);
+}
+.risk-seg-btn.is-on {
+  background: var(--surface-0);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-pill);
+}
+.risk-seg-btn.is-strict {
+  color: var(--dot-danger);
+}
+</style>

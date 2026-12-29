@@ -52,10 +52,26 @@
           style="background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius)"
         >
           <div class="flex items-center justify-between gap-1">
-            <span class="mono text-[11px] font-semibold" style="color: var(--accent)">
-              {{ activeReq.key }}
-            </span>
-            <span class="dh-tag dh-tag--accent text-[10.5px] h-5 px-1.5">
+            <div class="flex items-center gap-1 min-w-0">
+              <span class="mono text-[11px] font-semibold shrink-0" style="color: var(--accent)">
+                {{ activeReq.key }}
+              </span>
+              <span
+                v-if="activeReq.risk_level === 'strict'"
+                class="dh-tag dh-tag--blocking text-[10px] h-[18px] px-1.5"
+                title="高风险需求（严格门禁）"
+              >
+                高风险
+              </span>
+              <span
+                v-else-if="activeReq.risk_level === 'light'"
+                class="dh-tag text-[10px] h-[18px] px-1.5"
+                title="轻量需求"
+              >
+                轻量
+              </span>
+            </div>
+            <span class="dh-tag dh-tag--accent text-[10.5px] h-5 px-1.5 shrink-0">
               {{ stageLabel(activeReq.current_stage) }}
             </span>
           </div>
@@ -231,6 +247,29 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">需求名称</label>
           <input v-model="renameForm.title" class="dh-input" placeholder="输入清晰的需求标题" autofocus />
         </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-[12px] font-medium" style="color: var(--ink-2)">风险等级</label>
+          <div
+            class="grid grid-cols-3 p-0.5 rounded-[var(--radius)]"
+            style="background: var(--surface-2)"
+          >
+            <button
+              v-for="lv in RISK_LEVELS"
+              :key="lv.key"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-on': renameForm.risk_level === lv.key }"
+              :style="renameForm.risk_level === lv.key && lv.key === 'strict' ? { color: 'var(--dot-danger)' } : undefined"
+              :title="lv.desc"
+              @click="renameForm.risk_level = lv.key"
+            >
+              {{ lv.label }}
+            </button>
+          </div>
+          <span class="text-[11px]" style="color: var(--ink-3)">
+            {{ RISK_LEVELS.find((l) => l.key === renameForm.risk_level)?.desc }}
+          </span>
+        </div>
         <div class="flex justify-end gap-2 mt-1">
           <button type="button" class="dh-btn" @click="renameOpen = false">取消</button>
           <button type="submit" class="dh-btn dh-btn--primary" :disabled="renaming || !renameForm.title.trim()">
@@ -289,7 +328,7 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-vue-next';
-import { devhubApi, STAGES, type ReqSummary } from '@/api/devhub';
+import { devhubApi, RISK_LEVELS, STAGES, type ReqSummary, type RiskLevel } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
 
@@ -304,12 +343,13 @@ const activeReq = computed(() => (activeReqId.value ? app.getReqById(activeReqId
 
 const renameOpen = ref(false);
 const renaming = ref(false);
-const renameForm = reactive({ key: '', title: '' });
+const renameForm = reactive({ key: '', title: '', risk_level: 'standard' as RiskLevel });
 
 function openSidebarRename() {
   if (!activeReq.value) return;
   renameForm.key = activeReq.value.key;
   renameForm.title = activeReq.value.title;
+  renameForm.risk_level = activeReq.value.risk_level || 'standard';
   renameOpen.value = true;
 }
 
@@ -320,6 +360,7 @@ async function confirmSidebarRename() {
     await devhubApi.updateReq(activeReq.value.id, {
       key: renameForm.key.trim(),
       title: renameForm.title.trim(),
+      risk_level: renameForm.risk_level,
     });
     renameOpen.value = false;
     app.notify('需求信息已更新');

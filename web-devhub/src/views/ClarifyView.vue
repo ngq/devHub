@@ -1,5 +1,132 @@
 <template>
   <div class="h-dvh flex flex-col overflow-hidden">
+    <!-- Integrated Top View Switcher (业务澄清 | 待核实 N | 来源覆盖 N) -->
+    <div
+      class="shrink-0 px-4 py-2 flex items-center justify-between flex-wrap gap-2"
+      style="background: var(--surface-0); border-bottom: 1px solid var(--rule)"
+    >
+      <div
+        class="inline-flex items-center p-0.5 rounded-[var(--radius)]"
+        style="background: var(--surface-2)"
+        role="tablist"
+        aria-label="澄清工作台视图切换"
+      >
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeView === 'clarify'"
+          class="view-tab-btn"
+          :class="{ 'is-active': activeView === 'clarify' }"
+          @click="switchView('clarify')"
+        >
+          <span>业务澄清</span>
+          <span class="mono text-[11px] opacity-75">{{ clarifiedCount }}/{{ entries.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeView === 'verifications'"
+          class="view-tab-btn"
+          :class="{ 'is-active': activeView === 'verifications' }"
+          @click="switchView('verifications')"
+        >
+          <span>待核实</span>
+          <span
+            class="mono text-[11px] px-1.5 rounded-full"
+            :style="
+              pendingVerificationCount > 0
+                ? { background: 'var(--alert-warn-bg)', color: 'var(--dot-open)' }
+                : { opacity: '0.7' }
+            "
+          >
+            {{ pendingVerificationCount }}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeView === 'source_coverage'"
+          class="view-tab-btn"
+          :class="{ 'is-active': activeView === 'source_coverage' }"
+          @click="switchView('source_coverage')"
+        >
+          <span>来源覆盖</span>
+          <span
+            class="mono text-[11px] px-1.5 rounded-full"
+            :style="
+              sourceCoverageWarningCount > 0
+                ? { background: 'var(--alert-danger-bg)', color: 'var(--dot-danger)' }
+                : { opacity: '0.7' }
+            "
+          >
+            {{ sourceCoverageItems.length }}
+          </span>
+        </button>
+      </div>
+
+      <div class="flex items-center flex-wrap gap-2">
+        <div v-if="activeView === 'clarify'" class="flex items-center gap-2 text-[12px]" style="color: var(--ink-2)">
+          <span>已澄清</span>
+          <div class="w-[72px] h-1.5 rounded-full overflow-hidden" style="background: var(--surface-2)">
+            <div class="h-full transition-all" :style="{ width: `${progressPercent}%`, background: 'var(--accent)' }" />
+          </div>
+          <span class="mono">{{ clarifiedCount }}/{{ entries.length }}</span>
+          <span v-if="awaitingCount > 0" class="dh-tag dh-tag--awaiting">
+            <span class="dh-tag__dot" />{{ awaitingCount }} 待回复
+          </span>
+        </div>
+
+        <router-link :to="`/reqs/${reqId}/prd`" class="dh-btn dh-btn--sm">
+          <FileText :size="13" />
+          <span>PRD 文档</span>
+        </router-link>
+        <template v-if="activeView === 'clarify'">
+          <button type="button" class="dh-btn dh-btn--sm" @click="showAssumptions = !showAssumptions">
+            <Sparkles :size="13" />
+            <span>假设 ({{ unverifiedAssumptions }})</span>
+          </button>
+          <button
+            v-if="unappliedClarifiedCount > 0"
+            type="button"
+            class="dh-btn dh-btn--primary dh-btn--sm"
+            title="将所有已澄清结论一键合入 req_spec 基线并移交开发"
+            @click="handoffOpen = true"
+          >
+            <CheckCheck :size="13" />
+            <span>合入规格移交开发 ({{ unappliedClarifiedCount }})</span>
+          </button>
+          <button type="button" class="dh-btn dh-btn--sm" @click="openCreateModal">
+            <Plus :size="13" />
+            <span>新建澄清</span>
+          </button>
+        </template>
+      </div>
+    </div>
+
+    <!-- Verification Sub-View -->
+    <VerificationPanel
+      v-if="activeView === 'verifications'"
+      :req-id="reqId"
+      :items="verifications"
+      :change-points="changePoints"
+      :existing-groups="groups.map((g) => g.key)"
+      :loading="loadingVerifications"
+      @refresh="refreshVerifications"
+      @jump-entry="handleJumpToEntry"
+    />
+
+    <!-- Source Coverage Sub-View -->
+    <SourceCoveragePanel
+      v-else-if="activeView === 'source_coverage'"
+      :req-id="reqId"
+      :items="sourceCoverageItems"
+      :change-points="changePoints"
+      :loading="loadingSourceCoverage"
+      @refresh="refreshSourceCoverage"
+    />
+
+    <!-- Default Clarify Workbench View -->
+    <template v-else>
     <!-- Horizontal Group Rail (spec-clarify style) -->
     <nav
       class="shrink-0 flex flex-wrap items-center gap-1.5 px-4 py-1.5"
@@ -27,42 +154,6 @@
         <span>{{ g.key }}</span>
         <span class="mono text-[11px] opacity-75">{{ g.done }}/{{ g.total }}</span>
       </button>
-
-      <div class="ml-auto flex items-center flex-wrap gap-2">
-        <div class="flex items-center gap-2 text-[12px]" style="color: var(--ink-2)">
-          <span>已澄清</span>
-          <div class="w-[72px] h-1.5 rounded-full overflow-hidden" style="background: var(--surface-2)">
-            <div class="h-full transition-all" :style="{ width: `${progressPercent}%`, background: 'var(--accent)' }" />
-          </div>
-          <span class="mono">{{ clarifiedCount }}/{{ entries.length }}</span>
-          <span v-if="awaitingCount > 0" class="dh-tag dh-tag--awaiting">
-            <span class="dh-tag__dot" />{{ awaitingCount }} 待回复
-          </span>
-        </div>
-
-        <router-link :to="`/reqs/${reqId}/prd`" class="dh-btn dh-btn--sm">
-          <FileText :size="13" />
-          <span>PRD 文档</span>
-        </router-link>
-        <button type="button" class="dh-btn dh-btn--sm" @click="showAssumptions = !showAssumptions">
-          <Sparkles :size="13" />
-          <span>假设 ({{ unverifiedAssumptions }})</span>
-        </button>
-        <button
-          v-if="unappliedClarifiedCount > 0"
-          type="button"
-          class="dh-btn dh-btn--primary dh-btn--sm"
-          title="将所有已澄清结论一键合入 req_spec 基线并移交开发"
-          @click="handoffOpen = true"
-        >
-          <CheckCheck :size="13" />
-          <span>合入规格移交开发 ({{ unappliedClarifiedCount }})</span>
-        </button>
-        <button type="button" class="dh-btn dh-btn--sm" @click="openCreateModal">
-          <Plus :size="13" />
-          <span>新建澄清</span>
-        </button>
-      </div>
     </nav>
 
     <!-- Batch Action Strip (when items checked) -->
@@ -718,6 +809,7 @@
         </div>
       </section>
     </div>
+    </template>
 
     <!-- Manual Create Clarify Entry Dialog -->
     <UiDialog :open="createModalOpen" title="手动新建澄清条目" @update:open="createModalOpen = $event">
@@ -848,22 +940,37 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-vue-next';
-import { devhubApi, type Assumption, type ChangePoint, type EntryState, type Resolution } from '@/api/devhub';
+import {
+  devhubApi,
+  type Assumption,
+  type ChangePoint,
+  type EntryState,
+  type Resolution,
+  type SourceCoverageItem,
+  type VerificationItem,
+} from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import { extractLineImages, parseEntrySuggestions, type CandidateOption } from '@/utils/markdown';
 import { buildPrdExcerptBlocks, type PrdExcerptLine } from '@/utils/prdExcerpt';
 import MarkdownView from '@/components/ui/MarkdownView.vue';
 import MarkdownEditor from '@/components/ui/MarkdownEditor.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
+import VerificationPanel from '@/components/VerificationPanel.vue';
+import SourceCoveragePanel from '@/components/SourceCoveragePanel.vue';
 
 const route = useRoute();
 const router = useRouter();
 const app = useAppStore();
 const reqId = computed(() => String(route.params.reqId || ''));
 
+const activeView = ref<'clarify' | 'verifications' | 'source_coverage'>('clarify');
 const entries = ref<EntryState[]>([]);
 const assumptions = ref<Assumption[]>([]);
 const changePoints = ref<ChangePoint[]>([]);
+const verifications = ref<VerificationItem[]>([]);
+const sourceCoverageItems = ref<SourceCoverageItem[]>([]);
+const loadingVerifications = ref(false);
+const loadingSourceCoverage = ref(false);
 const prdSourceText = ref('');
 const prdSearchQuery = ref('');
 const expandedPrdGaps = ref<Set<string>>(new Set());
@@ -992,6 +1099,59 @@ const progressPercent = computed(() =>
 const unverifiedAssumptions = computed(
   () => assumptions.value.filter((a) => a.status === 'unverified').length,
 );
+const pendingVerificationCount = computed(
+  () => verifications.value.filter((v) => v.status === 'open' || v.status === 'stale').length,
+);
+const sourceCoverageWarningCount = computed(
+  () => sourceCoverageItems.value.filter((s) => s.status === 'unreadable' || s.status === 'unchecked').length,
+);
+
+function switchView(view: 'clarify' | 'verifications' | 'source_coverage') {
+  activeView.value = view;
+  const nextQuery: Record<string, any> = { ...route.query };
+  if (view === 'clarify') delete nextQuery.tab;
+  else nextQuery.tab = view;
+  router.replace({ query: nextQuery });
+}
+
+async function refreshVerifications() {
+  if (!reqId.value) return;
+  loadingVerifications.value = true;
+  try {
+    const res = await devhubApi.listVerifications(reqId.value);
+    verifications.value = res.items || [];
+  } catch {
+    verifications.value = [];
+  } finally {
+    loadingVerifications.value = false;
+  }
+}
+
+async function refreshSourceCoverage() {
+  if (!reqId.value) return;
+  loadingSourceCoverage.value = true;
+  try {
+    const res = await devhubApi.listSourceCoverage(reqId.value);
+    sourceCoverageItems.value = res.items || [];
+  } catch {
+    sourceCoverageItems.value = [];
+  } finally {
+    loadingSourceCoverage.value = false;
+  }
+}
+
+async function handleJumpToEntry(entryId: string) {
+  switchView('clarify');
+  await loadData(entryId);
+  const target = entries.value.find((e) => e.entry_id === entryId);
+  if (target) {
+    if (!filteredEntries.value.some((e) => e.entry_id === entryId)) {
+      resetFilters();
+      statusFilter.value = 'all';
+    }
+    await selectEntry(target);
+  }
+}
 
 function matchesSecondary(e: EntryState) {
   if (selectedGroup.value && (e.group_key || 'general') !== selectedGroup.value) return false;
@@ -1221,15 +1381,19 @@ async function loadData(keepEntryId?: string) {
   if (!reqId.value) return;
   loadingEntries.value = true;
   try {
-    const [eRes, aRes, cpRes, artsRes] = await Promise.all([
+    const [eRes, aRes, cpRes, artsRes, vRes, scRes] = await Promise.all([
       devhubApi.listEntries(reqId.value),
       devhubApi.listAssumptions(reqId.value).catch(() => ({ items: [] })),
       devhubApi.listChangePoints(reqId.value).catch(() => ({ items: [] })),
       devhubApi.listArtifacts(reqId.value, 'req_spec').catch(() => ({ items: [] })),
+      devhubApi.listVerifications(reqId.value).catch(() => ({ items: [] })),
+      devhubApi.listSourceCoverage(reqId.value).catch(() => ({ items: [] })),
     ]);
     entries.value = eRes.items || [];
     assumptions.value = aRes.items || [];
     changePoints.value = cpRes.items || [];
+    verifications.value = vRes.items || [];
+    sourceCoverageItems.value = scRes.items || [];
 
     // 加载需求原文（优先 #raw_prd 块，其次拼接 req_spec 全部块）供「02 原文对照」高亮展示
     const reqSpecArt = (artsRes.items || [])[0];
@@ -1500,9 +1664,37 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-watch(reqId, () => loadData());
+function syncViewFromQuery() {
+  const tab = String(route.query.tab || '');
+  if (tab === 'verifications' || tab === 'source_coverage') {
+    activeView.value = tab;
+  } else if (tab === 'clarify' || route.query.entry) {
+    activeView.value = 'clarify';
+  }
+}
+
+watch(
+  () => [route.query.tab, route.query.entry],
+  async ([_tab, entryParam]) => {
+    syncViewFromQuery();
+    const targetId = entryParam ? String(entryParam) : '';
+    if (targetId && entries.value.length) {
+      const target = entries.value.find((e) => e.entry_id === targetId);
+      if (target) {
+        if (!filteredEntries.value.some((e) => e.entry_id === targetId)) {
+          resetFilters();
+          statusFilter.value = 'all';
+        }
+        await selectEntry(target);
+      }
+    }
+  },
+);
+
+watch(reqId, () => loadData(route.query.entry ? String(route.query.entry) : undefined));
 onMounted(() => {
-  loadData();
+  syncViewFromQuery();
+  loadData(route.query.entry ? String(route.query.entry) : undefined);
   window.addEventListener('keydown', onKeyDown);
 });
 onUnmounted(() => {
@@ -1603,5 +1795,30 @@ onUnmounted(() => {
 .prd-line:hover .prd-line__add,
 .prd-line__add:focus-visible {
   opacity: 1;
+}
+.view-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--motion);
+}
+.view-tab-btn:hover {
+  color: var(--ink);
+}
+.view-tab-btn.is-active {
+  background: var(--surface-0);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-pill);
 }
 </style>
