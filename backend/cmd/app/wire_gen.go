@@ -75,7 +75,7 @@ func initApp(rt *bootstrap.HTTPServiceRuntime) *AppContainer {
 	artifactService := artifact.NewService(artifactStore)
 	artifactHandler := artifact.NewHandler(artifactService)
 	artifactRoutes := router.NewArtifactRoutes(artifactHandler)
-	mcpEngine := mcpserver.NewEngine(workspaceService, clarifyService, artifactService)
+	mcpEngine := mcpserver.NewEngine(data, workspaceService, clarifyService, artifactService)
 	mcpServerHandler := mcpserver.NewHandler(mcpEngine)
 	mcpServerRoutes := router.NewMCPServerRoutes(mcpServerHandler)
 	routeRegistry := router.NewRouteRegistry(setupRoutes, iamRoutes, systemRoutes, auditRoutes, workspaceRoutes, clarifyRoutes, artifactRoutes, mcpServerRoutes)

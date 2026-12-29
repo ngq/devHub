@@ -6,14 +6,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/ngq/admin-platform/internal/middleware"
+	"github.com/ngq/admin-platform/internal/model"
 	"github.com/ngq/admin-platform/internal/module/artifact"
 	"github.com/ngq/admin-platform/internal/module/clarify"
 	"github.com/ngq/admin-platform/internal/module/workspace"
+	"github.com/ngq/admin-platform/internal/pkg/contenthash"
+	"github.com/ngq/admin-platform/internal/pkg/datainfra"
 	"github.com/ngq/admin-platform/internal/pkg/pat"
 	gorp "github.com/ngq/gorp"
+	"gorm.io/gorm"
 )
 
 type rpcRequest struct {
@@ -46,31 +53,47 @@ type toolCallParams struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-// Engine 实现 MCP Streamable HTTP JSON-RPC 2.0 协议分发与 18 个高内聚工具。
+// Engine 实现 MCP Streamable HTTP JSON-RPC 2.0 协议分发与 21 个高内聚工具。
 type Engine struct {
+	data   *datainfra.Data
 	wsSvc  *workspace.Service
 	clSvc  *clarify.Service
 	artSvc *artifact.Service
 }
 
-func NewEngine(wsSvc *workspace.Service, clSvc *clarify.Service, artSvc *artifact.Service) *Engine {
-	return &Engine{wsSvc: wsSvc, clSvc: clSvc, artSvc: artSvc}
+func NewEngine(data *datainfra.Data, wsSvc *workspace.Service, clSvc *clarify.Service, artSvc *artifact.Service) *Engine {
+	return &Engine{data: data, wsSvc: wsSvc, clSvc: clSvc, artSvc: artSvc}
+}
+
+func newMCPID(prefix string) string {
+	return prefix + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 }
 
 // resolveReqID 支持传入规范 req_id（如 req_xxx）或需求编号 key（如 REQ-002），统一归一化为数据库主 ID。
 func (e *Engine) resolveReqID(ctx context.Context, raw string) string {
 	id := strings.TrimSpace(raw)
-	if id == "" || e.clSvc == nil {
+	if id == "" {
 		return id
 	}
-	if req, err := e.clSvc.GetReq(ctx, id); err == nil && req != nil {
-		return req.ID
-	}
-	if reqs, err := e.clSvc.ListReqs(ctx, ""); err == nil {
-		for _, r := range reqs {
-			if strings.EqualFold(r.Key, id) {
-				return r.ID
+	if e.clSvc != nil {
+		if req, err := e.clSvc.GetReq(ctx, id); err == nil && req != nil {
+			return req.ID
+		}
+		if reqs, err := e.clSvc.ListReqs(ctx, ""); err == nil {
+			for _, r := range reqs {
+				if strings.EqualFold(r.Key, id) {
+					return r.ID
+				}
 			}
+		}
+	}
+	if e.data != nil {
+		var r model.Req
+		if err := e.data.DB(ctx).Where("id = ?", id).First(&r).Error; err == nil {
+			return r.ID
+		}
+		if err := e.data.DB(ctx).Where("LOWER(key) = LOWER(?)", id).First(&r).Error; err == nil {
+			return r.ID
 		}
 	}
 	return id
@@ -130,10 +153,85 @@ func formatUnknownFieldHint(err error) error {
 	if strings.Contains(msg, `"body"`) {
 		hints = append(hints, `entries 请使用 "body_md" 而非 "body"`)
 	}
+	if strings.Contains(msg, `"role"`) {
+		hints = append(hints, `请使用 "owner_role" 而非 "role"`)
+	}
+	if strings.Contains(msg, `"desc"`) {
+		hints = append(hints, `impl_task_upsert 请使用 "description" 而非 "desc"`)
+	}
+	if strings.Contains(msg, `"fact"`) {
+		hints = append(hints, `verification_upsert 请使用 "fact_needed" 而非 "fact"`)
+	}
+	if strings.Contains(msg, `"verification_id"`) {
+		hints = append(hints, `verification_resolve 请使用 "item_id" 而非 "verification_id"`)
+	}
+	if strings.Contains(msg, `"source_id"`) {
+		hints = append(hints, `source_coverage_upsert 请使用 "source_key" 而非 "source_id"`)
+	}
+	if strings.Contains(msg, `"risk"`) {
+		hints = append(hints, `req_create 请使用 "risk_level"（light|standard|strict）而非 "risk"`)
+	}
 	if len(hints) > 0 {
-		return fmt.Errorf("invalid clarify_upsert payload (%s); 提示: %s", msg, strings.Join(hints, "; "))
+		return fmt.Errorf("invalid payload (%s); 提示: %s", msg, strings.Join(hints, "; "))
 	}
 	return fmt.Errorf("invalid payload: %s", msg)
+}
+
+func normalizeRiskLevel(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return model.RiskStandard, nil
+	}
+	switch v {
+	case model.RiskLight, model.RiskStandard, model.RiskStrict:
+		return v, nil
+	default:
+		return "", fmt.Errorf("invalid risk_level %q: must be light | standard | strict", raw)
+	}
+}
+
+func validateJSONStringArray(field string, raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return json.RawMessage(`[]`), nil
+	}
+	var arr []string
+	if err := json.Unmarshal(trimmed, &arr); err != nil {
+		return nil, fmt.Errorf("field %q must be a JSON string array: %v", field, err)
+	}
+	normalized, _ := json.Marshal(arr)
+	return normalized, nil
+}
+
+func nextPrefixedCode(prefix string, existing map[string]bool) string {
+	upperPrefix := strings.ToUpper(prefix)
+	maxNum := 0
+	for code := range existing {
+		up := strings.ToUpper(strings.TrimSpace(code))
+		if !strings.HasPrefix(up, upperPrefix) {
+			continue
+		}
+		suffix := strings.TrimPrefix(up, upperPrefix)
+		if n, err := strconv.Atoi(suffix); err == nil && n > maxNum {
+			maxNum = n
+		}
+	}
+	n := maxNum + 1
+	for {
+		candidate := fmt.Sprintf("%s%d", upperPrefix, n)
+		if !existing[candidate] && !existing[strings.ToLower(candidate)] {
+			return candidate
+		}
+		n++
+	}
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= max {
+		return string(r)
+	}
+	return string(r[:max]) + "…"
 }
 
 func (e *Engine) ServeHTTP(c gorp.Context) {
@@ -281,8 +379,13 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 			Key         string `json:"key"`
 			Title       string `json:"title"`
 			PrdMD       string `json:"prd_md"`
+			RiskLevel   string `json:"risk_level"`
 		}
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
+		if err := decodeStrictJSON(rawArgs, &args); err != nil {
+			return nil, err
+		}
+		riskLevel, err := normalizeRiskLevel(args.RiskLevel)
+		if err != nil {
 			return nil, err
 		}
 		wsID := strings.TrimSpace(args.WorkspaceID)
@@ -293,9 +396,20 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 			}
 			wsID = wsList[0].ID
 		}
+		if e.clSvc == nil {
+			return nil, fmt.Errorf("clarify service not initialized")
+		}
 		reqObj, err := e.clSvc.CreateReq(ctx, wsID, args.Key, args.Title)
 		if err != nil {
 			return nil, err
+		}
+		reqObj.RiskLevel = riskLevel
+		if e.data != nil {
+			if err := e.data.DB(ctx).Model(&model.Req{}).
+				Where("id = ?", reqObj.ID).
+				Update("risk_level", riskLevel).Error; err != nil {
+				return nil, fmt.Errorf("更新需求风险档位失败: %w", err)
+			}
 		}
 		resp := map[string]any{"req": reqObj}
 		if strings.TrimSpace(args.PrdMD) != "" && e.artSvc != nil {
@@ -432,13 +546,30 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 		for _, v := range args.Views {
 			switch v {
 			case "overview":
-				req, err := e.clSvc.GetReq(ctx, resolvedID)
-				if err == nil {
+				var req *model.Req
+				var err error
+				if e.clSvc != nil {
+					req, err = e.clSvc.GetReq(ctx, resolvedID)
+				} else if e.data != nil {
+					var r model.Req
+					err = e.data.DB(ctx).Where("id = ?", resolvedID).First(&r).Error
+					if err == nil {
+						req = &r
+					}
+				} else {
+					err = fmt.Errorf("clarify service not initialized")
+				}
+				if err == nil && req != nil {
+					if strings.TrimSpace(req.RiskLevel) == "" {
+						req.RiskLevel = model.RiskStandard
+					}
 					out["overview"] = req
 				} else {
 					out["not_found"] = fmt.Sprintf("req %q not found; see available_reqs for valid req_id values", args.ReqID)
-					if reqs, lerr := e.clSvc.ListReqs(ctx, ""); lerr == nil {
-						out["available_reqs"] = reqs
+					if e.clSvc != nil {
+						if reqs, lerr := e.clSvc.ListReqs(ctx, ""); lerr == nil {
+							out["available_reqs"] = reqs
+						}
 					}
 				}
 			case "entries":
@@ -480,8 +611,36 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 					out["decisions"] = items
 				}
 			case "drift":
-				if items, err := e.wsSvc.DriftStatus(ctx, resolvedID); err == nil {
-					out["drift"] = items
+				if e.wsSvc != nil {
+					if items, err := e.wsSvc.DriftStatus(ctx, resolvedID); err == nil {
+						out["drift"] = items
+					}
+				}
+			case "verifications":
+				if e.data != nil {
+					var items []model.VerificationItem
+					if err := e.data.DB(ctx).
+						Where("req_id = ?", resolvedID).
+						Order("created_at ASC, code ASC").
+						Find(&items).Error; err == nil {
+						if items == nil {
+							items = []model.VerificationItem{}
+						}
+						out["verifications"] = items
+					}
+				}
+			case "source_coverage":
+				if e.data != nil {
+					var items []model.SourceCoverage
+					if err := e.data.DB(ctx).
+						Where("req_id = ?", resolvedID).
+						Order("source_key ASC").
+						Find(&items).Error; err == nil {
+						if items == nil {
+							items = []model.SourceCoverage{}
+						}
+						out["source_coverage"] = items
+					}
 				}
 			case "impl_tasks", "cp_coverage":
 				if tasks, uncovered, err := e.artSvc.ListImplTasksWithCoverage(ctx, resolvedID); err == nil {
@@ -611,15 +770,25 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 		if !id.EffectiveScopes.Write {
 			return nil, scopeDeniedErr("write", id.EffectiveScopes, "")
 		}
-		var args struct {
-			ReqID      string              `json:"req_id"`
-			ArtifactID string              `json:"artifact_id"`
-			Tasks      []artifact.ImplTask `json:"tasks"`
+		return e.handleImplTaskUpsert(ctx, rawArgs)
+
+	case "verification_upsert":
+		if !id.EffectiveScopes.Write {
+			return nil, scopeDeniedErr("write", id.EffectiveScopes, "")
 		}
-		if err := json.Unmarshal(rawArgs, &args); err != nil {
-			return nil, err
+		return e.handleVerificationUpsert(ctx, rawArgs, actorID)
+
+	case "verification_resolve":
+		if !id.EffectiveScopes.Write {
+			return nil, scopeDeniedErr("write", id.EffectiveScopes, "")
 		}
-		return e.artSvc.UpsertImplTasks(ctx, e.resolveReqID(ctx, args.ReqID), args.ArtifactID, args.Tasks)
+		return e.handleVerificationResolve(ctx, rawArgs, actorID)
+
+	case "source_coverage_upsert":
+		if !id.EffectiveScopes.Write {
+			return nil, scopeDeniedErr("write", id.EffectiveScopes, "")
+		}
+		return e.handleSourceCoverageUpsert(ctx, rawArgs)
 
 	case "work_item_action":
 		if !id.EffectiveScopes.Write {
@@ -763,11 +932,12 @@ func phase1Tools() []toolDefinition {
 			"query":        str("可选关键字（匹配 key / title / id）"),
 			"stage":        str("可选阶段过滤（如 s1_clarify / s2_freeze）"),
 		})},
-		{Name: "req_create", Description: "在工作区新建需求，可选同时写入初始 PRD 原文至 req_spec #raw_prd 块", InputSchema: obj(map[string]any{
+		{Name: "req_create", Description: "在工作区新建需求（支持 risk_level 门禁档位，可选同时写入初始 PRD 原文至 req_spec #raw_prd 块）", InputSchema: obj(map[string]any{
 			"workspace_id": str("可选工作区 ID（省略时自动使用首个工作区）"),
 			"key":          str("需求编号（如 REQ-003）"),
 			"title":        str("需求标题"),
 			"prd_md":       str("可选初始 PRD Markdown 正文"),
+			"risk_level":   strEnum("可选需求风险档位（默认 standard）", model.RiskLight, model.RiskStandard, model.RiskStrict),
 		}, "key", "title")},
 		{Name: "repo_list", Description: "列出工作区仓库、HEAD 缓存与探测模式", InputSchema: obj(map[string]any{"workspace_id": str("可选工作区 ID")})},
 		{Name: "code_read", Description: "走白名单只读沙箱读取指定 commit 下的源码文件", InputSchema: obj(map[string]any{"repo_id": str("仓库 ID"), "commit": str("commit sha 或 HEAD"), "path": str("相对路径"), "max_bytes": integer("最大读取字节数")}, "repo_id", "path")},
@@ -787,7 +957,7 @@ func phase1Tools() []toolDefinition {
 			"constraint":    str("隐含限制"),
 		}, "file_path", "symbol")},
 		{Name: "drift_check", Description: "执行两级代码漂移探测（file+symbol）或对 file 级漂移提交豁免", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号"), "action": strEnum("动作", "check", "waive"), "code_drift_id": str("waive 时必填"), "reason": str("waive 理由")})},
-		{Name: "req_inspect", Description: "统一查询需求状态视图（支持传 req_id 或编号如 REQ-002；同时返回 groups 分组统计）", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号如 REQ-002"), "views": strArr("视图列表：overview/entries/change_points/assumptions/decisions/drift/impl_tasks/cp_coverage/ac_coverage/code_reviews")}, "req_id")},
+		{Name: "req_inspect", Description: "统一查询需求状态视图（支持传 req_id 或编号如 REQ-002；overview 含 risk_level，同时支持 entries/verifications/source_coverage 等视图与 groups 分组统计）", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号如 REQ-002"), "views": strArr("视图列表：overview/entries/change_points/assumptions/decisions/drift/verifications/source_coverage/impl_tasks/cp_coverage/ac_coverage/code_reviews")}, "req_id")},
 		{Name: "artifact_read", Description: "读取产物列表或按 anchors 选择性读取产物块", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号"), "artifact_id": str("产物 ID"), "kind": str("产物类型如 req_spec"), "anchors": strArr("可选块锚点列表如 raw_prd")})},
 		{Name: "clarify_upsert", Description: "批量写入接地、差距表、分组分级条目、问题、假设与决策台账（严格校验字段名与必填项，禁止未知字段静默忽略）", InputSchema: clarifyUpsertSchema},
 		{Name: "resolve_add", Description: "提交三段式澄清结论、追问评论、已答复或已合入基线回执（resolved|reopened|ack_reply|comment|applied）", InputSchema: obj(map[string]any{"entry_id": str("条目 ID"), "action": strEnum("操作类型", "resolved", "reopened", "ack_reply", "comment", "applied"), "conclusion": str("结论或评论正文"), "base_rev": integer("基线版本号"), "base_hash": str("条目内容哈希"), "resolution_id": str("applied 回执绑定最新澄清 ID")}, "entry_id")},
@@ -802,19 +972,714 @@ func phase1Tools() []toolDefinition {
 		}, "artifact_id", "patches")},
 		{Name: "ctx_pack_get", Description: "物化并获取裁剪后的不可变上下文包快照（仅消费 confirmed 块）", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号"), "stage": str("阶段名"), "include": strArr("可选包含项"), "exclude": strArr("可选排除项")}, "req_id", "stage")},
 		{Name: "dep_manage", Description: "登记同需求上游依赖或执行基线修订 rebase（强制同 req_id）", InputSchema: obj(map[string]any{"from_artifact_id": str("下游产物 ID"), "to_artifact_id": str("上游产物 ID")}, "from_artifact_id", "to_artifact_id")},
-		{Name: "impl_task_upsert", Description: "批量写入实施计划垂直切片任务并自动执行 Kahn 环检测", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号"), "artifact_id": str("可选 impl_plan ID"), "tasks": arrOf("垂直切片任务数组", obj(map[string]any{
-			"code":        str("切片编号如 t_01"),
-			"title":       str("切片标题"),
-			"owner_role":  str("归属角色如 dev/frontend/qa"),
-			"depends_on":  strArr("前置切片编号"),
-			"cp_refs":     strArr("覆盖的差距项编号"),
-			"ac_refs":     strArr("覆盖的 AC 编号"),
-			"verify_cmd":  str("验证命令"),
-			"description": str("切片实现说明"),
-		}, "code", "title"))}, "req_id", "tasks")},
+		{Name: "verification_upsert", Description: "批量创建或更新待核实事项（dh_verification_item，独立于产品业务问答；支持 REQ-xxx 编号，省略 code 时自动生成 V1/V2…，严格拒绝未知字段）", InputSchema: obj(map[string]any{
+			"req_id": str("需求 ID 或编号（如 req_xxx 或 REQ-002）"),
+			"items": arrOf("待核实事项列表", obj(map[string]any{
+				"id":                str("可选主键 ID（省略时按 req_id + code 幂等更新）"),
+				"code":              str("可选编号如 V1（省略时按需求自动顺序生成 V1、V2…）"),
+				"cp_id":             str("可选关联的差距项 ID 或编号（如 CP-01）"),
+				"fact_needed":       str("需要核实的事实描述（必填）"),
+				"required_material": str("需要查证的资料、环境或数据口径说明"),
+				"owner_role":        strEnum("核实责任角色（默认 dev）", "dev", "product", "qa", "ops"),
+				"due_stage":         strEnum("截止门禁阶段（默认 s2_freeze）", model.StageClarify, model.StageFreeze, model.StageDesign, model.StagePlan),
+				"impact":            str("未核实或与预期不符时的影响范围"),
+				"status":            strEnum("状态（默认 open）", model.VerifyOpen, model.VerifyVerified, model.VerifyEscalated, model.VerifyNotApplicable, model.VerifyStale),
+				"result":            str("核实结论"),
+				"evidence":          str("取证依据（命令输出、SQL/日志结果或代码路径）"),
+			}, "fact_needed")),
+		}, "req_id", "items")},
+		{Name: "verification_resolve", Description: "核实闭环或将待核实事项升级为产品澄清条目（action=verified|not_applicable|stale|open|escalate；严格拒绝未知字段）", InputSchema: obj(map[string]any{
+			"item_id":   str("待核实事项 ID（必填）"),
+			"action":    strEnum("处理动作（必填）", model.VerifyVerified, model.VerifyNotApplicable, model.VerifyStale, model.VerifyOpen, "escalate"),
+			"result":    str("核实结论（action=verified 时建议必填）"),
+			"evidence":  str("取证依据"),
+			"group_key": str("action=escalate 时可选：新建澄清条目的业务模块分组键（2-6 字中文模块名）"),
+			"severity":  strEnum("action=escalate 时可选：新建澄清条目的严重度（默认 high）", "blocking", "high", "medium", "low"),
+			"title":     str("action=escalate 时可选：新建澄清条目标题（省略时由 fact_needed 自动生成）"),
+			"body_md":   str("action=escalate 时可选：新建澄清条目 Markdown 正文（省略时自动汇总核实背景与结论）"),
+		}, "item_id", "action")},
+		{Name: "source_coverage_upsert", Description: "批量登记需求来源段落、表格、图示与附件的覆盖状态（dh_source_coverage，支持 REQ-xxx 编号，严格拒绝未知字段）", InputSchema: obj(map[string]any{
+			"req_id": str("需求 ID 或编号（如 req_xxx 或 REQ-002）"),
+			"items": arrOf("来源覆盖登记列表", obj(map[string]any{
+				"source_key":  str("来源唯一标识（如 PRD§3.2 或 attachment:fee_table.xlsx，必填）"),
+				"source_kind": strEnum("来源类型（默认 section）", "section", "attachment", "diagram", "table"),
+				"status":      strEnum("覆盖状态（必填）", model.CoverageLinked, model.CoverageBackground, model.CoverageDuplicate, model.CoverageExcluded, model.CoverageUnreadable, model.CoverageUnchecked),
+				"cp_refs":     strArr("关联的差距项编号列表（如 [\"CP-01\"]）"),
+				"note":        str("补充说明（如不可读原因、背景材料或排除理由）"),
+			}, "source_key", "status")),
+		}, "req_id", "items")},
+		{Name: "impl_task_upsert", Description: "批量写入实施计划垂直切片任务并自动执行 Kahn 环检测（严格拒绝未知字段）", InputSchema: obj(map[string]any{
+			"req_id":      str("需求 ID 或编号"),
+			"artifact_id": str("可选 impl_plan ID"),
+			"tasks": arrOf("垂直切片任务数组", obj(map[string]any{
+				"id":              str("可选任务 ID"),
+				"code":            str("切片编号如 t_01"),
+				"seq":             integer("执行序号（省略时按数组顺序从 1 自动编号）"),
+				"title":           str("切片标题（必填）"),
+				"slice_type":      strEnum("切片类型（默认 vertical）", "vertical", "horizontal"),
+				"owner_role":      str("归属角色如 dev/frontend/qa"),
+				"description":     str("切片实现说明"),
+				"ac_refs":         strArr("覆盖的 AC 编号列表"),
+				"cp_refs":         strArr("覆盖的差距项编号或 ID 列表"),
+				"symbol_refs":     strArr("关联代码符号坐标列表"),
+				"depends_on":      strArr("前置切片编号或 ID 列表"),
+				"verify_cmd":      str("验证命令或人工验收步骤"),
+				"freedom":         strEnum("实现自由度约束（默认 constrained）", "free", "constrained"),
+				"forbidden_paths": strArr("禁止修改的路径列表"),
+				"state":           strEnum("可选任务状态（默认 planned）", "planned", "claimed", "done", "verified"),
+			}, "title")),
+		}, "req_id", "tasks")},
 		{Name: "work_item_action", Description: "统一工位动作：create / claim（领工位）/ link_commit（关联 commit 并自动物化实现回执）/ submit（提审）", InputSchema: obj(map[string]any{"action": strEnum("动作", "create", "claim", "link_commit", "submit"), "work_item_id": str("工位 ID"), "req_id": str("需求 ID 或编号"), "artifact_id": str("产物 ID"), "repo_id": str("仓库 ID"), "commit_sha": str("提交哈希"), "ac_refs": strArr("AC 编号列表"), "verify_passed": boolean("验证命令是否通过"), "note": str("说明")}, "action")},
 		{Name: "review_submit", Description: "提交 block 级评审并联动 origin 流转（AI 账号硬禁止）", InputSchema: obj(map[string]any{"artifact_id": str("产物 ID"), "verdict": strEnum("结论", "approve", "request_changes", "reject"), "summary": str("评审摘要"), "comments": arrOf("块级评审意见", obj(map[string]any{"anchor": str("块锚点"), "comment": str("意见正文")}))}, "artifact_id", "verdict")},
 		{Name: "gate_check", Description: "执行阶段门禁并返回 {passed, missing[], warnings[]}", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号"), "stage": str("阶段名如 s1_clarify/s2_freeze/s3_design/s4_plan")}, "req_id", "stage")},
 		{Name: "stage_advance", Description: "门禁驱动推进需求阶段或冻结基线（AI 账号禁止调用）", InputSchema: obj(map[string]any{"req_id": str("需求 ID 或编号"), "stage": str("目标阶段"), "changelog": str("冻结变更说明")}, "req_id", "stage")},
 	}
+}
+
+type implTaskUpsertItem struct {
+	ID             string          `json:"id,omitempty"`
+	Code           string          `json:"code,omitempty"`
+	Seq            int             `json:"seq,omitempty"`
+	Title          string          `json:"title"`
+	SliceType      string          `json:"slice_type,omitempty"`
+	OwnerRole      string          `json:"owner_role,omitempty"`
+	Description    string          `json:"description,omitempty"`
+	ACRefs         json.RawMessage `json:"ac_refs,omitempty"`
+	CPRefs         json.RawMessage `json:"cp_refs,omitempty"`
+	SymbolRefs     json.RawMessage `json:"symbol_refs,omitempty"`
+	DependsOn      json.RawMessage `json:"depends_on,omitempty"`
+	VerifyCmd      string          `json:"verify_cmd,omitempty"`
+	Freedom        string          `json:"freedom,omitempty"`
+	ForbiddenPaths json.RawMessage `json:"forbidden_paths,omitempty"`
+	State          string          `json:"state,omitempty"`
+}
+
+type implTaskOut struct {
+	ID             string          `json:"id"`
+	ArtifactID     string          `json:"artifact_id"`
+	ReqID          string          `json:"req_id"`
+	Code           string          `json:"code,omitempty"`
+	Seq            int             `json:"seq"`
+	Title          string          `json:"title"`
+	SliceType      string          `json:"slice_type"`
+	OwnerRole      string          `json:"owner_role,omitempty"`
+	Description    string          `json:"description,omitempty"`
+	ACRefs         json.RawMessage `json:"ac_refs"`
+	CPRefs         json.RawMessage `json:"cp_refs"`
+	SymbolRefs     json.RawMessage `json:"symbol_refs"`
+	DependsOn      json.RawMessage `json:"depends_on"`
+	VerifyCmd      string          `json:"verify_cmd"`
+	Freedom        string          `json:"freedom"`
+	ForbiddenPaths json.RawMessage `json:"forbidden_paths"`
+	State          string          `json:"state"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+func (e *Engine) handleImplTaskUpsert(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ReqID      string               `json:"req_id"`
+		ArtifactID string               `json:"artifact_id,omitempty"`
+		Tasks      []implTaskUpsertItem `json:"tasks"`
+	}
+	if err := decodeStrictJSON(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.ReqID) == "" {
+		return nil, fmt.Errorf("req_id 不能为空")
+	}
+	if len(args.Tasks) == 0 {
+		return nil, fmt.Errorf("tasks 不能为空")
+	}
+	artTasks := make([]artifact.ImplTask, 0, len(args.Tasks))
+	for i, t := range args.Tasks {
+		title := strings.TrimSpace(t.Title)
+		if title == "" {
+			return nil, fmt.Errorf("tasks[%d].title 不能为空", i)
+		}
+		sliceType := strings.ToLower(strings.TrimSpace(t.SliceType))
+		if sliceType != "" && sliceType != "vertical" && sliceType != "horizontal" {
+			return nil, fmt.Errorf("tasks[%d].slice_type 必须为 vertical | horizontal（当前为 %q）", i, t.SliceType)
+		}
+		freedom := strings.ToLower(strings.TrimSpace(t.Freedom))
+		if freedom != "" && freedom != "free" && freedom != "constrained" {
+			return nil, fmt.Errorf("tasks[%d].freedom 必须为 free | constrained（当前为 %q）", i, t.Freedom)
+		}
+		state := strings.ToLower(strings.TrimSpace(t.State))
+		if state != "" && state != "planned" && state != "claimed" && state != "done" && state != "verified" {
+			return nil, fmt.Errorf("tasks[%d].state 必须为 planned | claimed | done | verified（当前为 %q）", i, t.State)
+		}
+		acRefs, err := validateJSONStringArray("ac_refs", t.ACRefs)
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d]: %w", i, err)
+		}
+		cpRefs, err := validateJSONStringArray("cp_refs", t.CPRefs)
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d]: %w", i, err)
+		}
+		symbolRefs, err := validateJSONStringArray("symbol_refs", t.SymbolRefs)
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d]: %w", i, err)
+		}
+		dependsOn, err := validateJSONStringArray("depends_on", t.DependsOn)
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d]: %w", i, err)
+		}
+		forbiddenPaths, err := validateJSONStringArray("forbidden_paths", t.ForbiddenPaths)
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d]: %w", i, err)
+		}
+		seq := t.Seq
+		if seq <= 0 {
+			seq = i + 1
+		}
+		artTasks = append(artTasks, artifact.ImplTask{
+			ID:             strings.TrimSpace(t.ID),
+			Seq:            seq,
+			Title:          title,
+			SliceType:      sliceType,
+			ACRefs:         acRefs,
+			CPRefs:         cpRefs,
+			SymbolRefs:     symbolRefs,
+			DependsOn:      dependsOn,
+			VerifyCmd:      strings.TrimSpace(t.VerifyCmd),
+			Freedom:        freedom,
+			ForbiddenPaths: forbiddenPaths,
+			State:          state,
+		})
+	}
+	if e.artSvc == nil {
+		return nil, fmt.Errorf("artifact service not initialized")
+	}
+	resolvedReqID := e.resolveReqID(ctx, args.ReqID)
+	saved, err := e.artSvc.UpsertImplTasks(ctx, resolvedReqID, strings.TrimSpace(args.ArtifactID), artTasks)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]implTaskOut, 0, len(saved))
+	for i, st := range saved {
+		code := ""
+		ownerRole := ""
+		description := ""
+		if i < len(args.Tasks) {
+			code = strings.TrimSpace(args.Tasks[i].Code)
+			ownerRole = strings.TrimSpace(args.Tasks[i].OwnerRole)
+			description = strings.TrimSpace(args.Tasks[i].Description)
+		}
+		if e.data != nil {
+			if uErr := e.data.DB(ctx).Table("dh_impl_task").
+				Where("artifact_id = ? AND seq = ?", st.ArtifactID, st.Seq).
+				Updates(map[string]any{
+					"code":        code,
+					"owner_role":  ownerRole,
+					"description": description,
+				}).Error; uErr != nil {
+				return nil, fmt.Errorf("更新实施任务扩展字段失败: %w", uErr)
+			}
+		}
+		out = append(out, implTaskOut{
+			ID:             st.ID,
+			ArtifactID:     st.ArtifactID,
+			ReqID:          st.ReqID,
+			Code:           code,
+			Seq:            st.Seq,
+			Title:          st.Title,
+			SliceType:      st.SliceType,
+			OwnerRole:      ownerRole,
+			Description:    description,
+			ACRefs:         st.ACRefs,
+			CPRefs:         st.CPRefs,
+			SymbolRefs:     st.SymbolRefs,
+			DependsOn:      st.DependsOn,
+			VerifyCmd:      st.VerifyCmd,
+			Freedom:        st.Freedom,
+			ForbiddenPaths: st.ForbiddenPaths,
+			State:          st.State,
+			CreatedAt:      st.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+type mcpBatchItemResult struct {
+	Target    string `json:"target"`
+	OK        bool   `json:"ok"`
+	ID        string `json:"id,omitempty"`
+	Code      string `json:"code,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
+func (e *Engine) handleVerificationUpsert(ctx context.Context, rawArgs json.RawMessage, actorID string) (any, error) {
+	var args struct {
+		ReqID string `json:"req_id"`
+		Items []struct {
+			ID               string `json:"id,omitempty"`
+			Code             string `json:"code,omitempty"`
+			CPID             string `json:"cp_id,omitempty"`
+			FactNeeded       string `json:"fact_needed"`
+			RequiredMaterial string `json:"required_material,omitempty"`
+			OwnerRole        string `json:"owner_role,omitempty"`
+			DueStage         string `json:"due_stage,omitempty"`
+			Impact           string `json:"impact,omitempty"`
+			Status           string `json:"status,omitempty"`
+			Result           string `json:"result,omitempty"`
+			Evidence         string `json:"evidence,omitempty"`
+		} `json:"items"`
+	}
+	if err := decodeStrictJSON(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.ReqID) == "" {
+		return nil, fmt.Errorf("req_id 不能为空")
+	}
+	if len(args.Items) == 0 {
+		return nil, fmt.Errorf("items 不能为空")
+	}
+	if e.data == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	reqID := e.resolveReqID(ctx, args.ReqID)
+	db := e.data.DB(ctx)
+	var reqObj model.Req
+	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+		return nil, fmt.Errorf("需求 %q 不存在", args.ReqID)
+	}
+
+	var existingCodes []string
+	if err := db.Model(&model.VerificationItem{}).Where("req_id = ?", reqID).Pluck("code", &existingCodes).Error; err != nil {
+		return nil, fmt.Errorf("查询已有待核实编号失败: %w", err)
+	}
+	usedCodes := make(map[string]bool, len(existingCodes)+len(args.Items))
+	for _, c := range existingCodes {
+		usedCodes[strings.TrimSpace(c)] = true
+	}
+
+	okCount := 0
+	failedCount := 0
+	results := make([]mcpBatchItemResult, 0, len(args.Items))
+	savedItems := make([]model.VerificationItem, 0, len(args.Items))
+	now := time.Now().UTC()
+
+	for i, it := range args.Items {
+		itemID := strings.TrimSpace(it.ID)
+		code := strings.TrimSpace(it.Code)
+		factNeeded := strings.TrimSpace(it.FactNeeded)
+		target := fmt.Sprintf("verification[%d]", i)
+		if code != "" {
+			target = "verification:" + code
+		} else if itemID != "" {
+			target = "verification:" + itemID
+		}
+
+		if factNeeded == "" {
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: "fact_needed 不能为空"})
+			continue
+		}
+		ownerRole := strings.ToLower(strings.TrimSpace(it.OwnerRole))
+		if ownerRole == "" {
+			ownerRole = "dev"
+		}
+		switch ownerRole {
+		case "dev", "product", "qa", "ops":
+		default:
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: fmt.Sprintf("owner_role 必须为 dev|product|qa|ops（当前为 %q）", it.OwnerRole)})
+			continue
+		}
+		dueStage := strings.ToLower(strings.TrimSpace(it.DueStage))
+		if dueStage == "" {
+			dueStage = model.StageFreeze
+		}
+		switch dueStage {
+		case model.StageClarify, model.StageFreeze, model.StageDesign, model.StagePlan:
+		default:
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: fmt.Sprintf("due_stage 必须为 s1_clarify|s2_freeze|s3_design|s4_plan（当前为 %q）", it.DueStage)})
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(it.Status))
+		if status == "" {
+			status = model.VerifyOpen
+		}
+		switch status {
+		case model.VerifyOpen, model.VerifyVerified, model.VerifyEscalated, model.VerifyNotApplicable, model.VerifyStale:
+		default:
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: fmt.Sprintf("status 必须为 open|verified|escalated|not_applicable|stale（当前为 %q）", it.Status)})
+			continue
+		}
+
+		var existing model.VerificationItem
+		found := false
+		if itemID != "" {
+			if err := db.Where("id = ? AND req_id = ?", itemID, reqID).First(&existing).Error; err == nil {
+				found = true
+			}
+		} else if code != "" {
+			if err := db.Where("req_id = ? AND code = ?", reqID, code).First(&existing).Error; err == nil {
+				found = true
+			}
+		}
+
+		if found {
+			if code != "" {
+				existing.Code = code
+			}
+			existing.CPID = strings.TrimSpace(it.CPID)
+			existing.FactNeeded = factNeeded
+			existing.RequiredMaterial = strings.TrimSpace(it.RequiredMaterial)
+			existing.OwnerRole = ownerRole
+			existing.DueStage = dueStage
+			existing.Impact = strings.TrimSpace(it.Impact)
+			existing.Status = status
+			existing.Result = strings.TrimSpace(it.Result)
+			existing.Evidence = strings.TrimSpace(it.Evidence)
+			if status == model.VerifyVerified && existing.VerifiedAt == nil {
+				existing.VerifiedBy = actorID
+				t := now
+				existing.VerifiedAt = &t
+			}
+			existing.UpdatedAt = now
+			if err := db.Save(&existing).Error; err != nil {
+				failedCount++
+				results = append(results, mcpBatchItemResult{Target: "verification:" + existing.Code, OK: false, ErrorCode: "UPSERT_FAILED", Message: err.Error()})
+				continue
+			}
+			usedCodes[existing.Code] = true
+			okCount++
+			savedItems = append(savedItems, existing)
+			results = append(results, mcpBatchItemResult{Target: "verification:" + existing.Code, OK: true, ID: existing.ID, Code: existing.Code})
+			continue
+		}
+
+		if code == "" {
+			code = nextPrefixedCode("V", usedCodes)
+		}
+		rec := model.VerificationItem{
+			ID:               itemID,
+			ReqID:            reqID,
+			Code:             code,
+			CPID:             strings.TrimSpace(it.CPID),
+			FactNeeded:       factNeeded,
+			RequiredMaterial: strings.TrimSpace(it.RequiredMaterial),
+			OwnerRole:        ownerRole,
+			DueStage:         dueStage,
+			Impact:           strings.TrimSpace(it.Impact),
+			Status:           status,
+			Result:           strings.TrimSpace(it.Result),
+			Evidence:         strings.TrimSpace(it.Evidence),
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}
+		if rec.ID == "" {
+			rec.ID = newMCPID("ver")
+		}
+		if status == model.VerifyVerified {
+			rec.VerifiedBy = actorID
+			t := now
+			rec.VerifiedAt = &t
+		}
+		if err := db.Create(&rec).Error; err != nil {
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: "verification:" + rec.Code, OK: false, ErrorCode: "UPSERT_FAILED", Message: err.Error()})
+			continue
+		}
+		usedCodes[rec.Code] = true
+		okCount++
+		savedItems = append(savedItems, rec)
+		results = append(results, mcpBatchItemResult{Target: "verification:" + rec.Code, OK: true, ID: rec.ID, Code: rec.Code})
+	}
+
+	return map[string]any{
+		"req_id":       reqID,
+		"ok_count":     okCount,
+		"failed_count": failedCount,
+		"results":      results,
+		"items":        savedItems,
+	}, nil
+}
+
+func (e *Engine) handleVerificationResolve(ctx context.Context, rawArgs json.RawMessage, actorID string) (any, error) {
+	var args struct {
+		ItemID   string `json:"item_id"`
+		Action   string `json:"action"`
+		Result   string `json:"result,omitempty"`
+		Evidence string `json:"evidence,omitempty"`
+		GroupKey string `json:"group_key,omitempty"`
+		Severity string `json:"severity,omitempty"`
+		Title    string `json:"title,omitempty"`
+		BodyMD   string `json:"body_md,omitempty"`
+	}
+	if err := decodeStrictJSON(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	itemID := strings.TrimSpace(args.ItemID)
+	if itemID == "" {
+		return nil, fmt.Errorf("item_id 不能为空")
+	}
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	switch action {
+	case model.VerifyVerified, model.VerifyNotApplicable, model.VerifyStale, model.VerifyOpen, "escalate":
+	default:
+		return nil, fmt.Errorf("invalid action %q: must be verified | not_applicable | stale | open | escalate", args.Action)
+	}
+	if e.data == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	db := e.data.DB(ctx)
+	now := time.Now().UTC()
+
+	if action == "escalate" {
+		severity := strings.ToLower(strings.TrimSpace(args.Severity))
+		if severity == "" {
+			severity = "high"
+		}
+		switch severity {
+		case "blocking", "high", "medium", "low":
+		default:
+			return nil, fmt.Errorf("invalid severity %q: must be blocking | high | medium | low", args.Severity)
+		}
+
+		var updatedItem model.VerificationItem
+		var createdEntry model.Entry
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("id = ?", itemID).First(&updatedItem).Error; err != nil {
+				return fmt.Errorf("待核实事项 %q 不存在", itemID)
+			}
+			if updatedItem.Status == model.VerifyEscalated {
+				return fmt.Errorf("待核实事项 %s 已升级为产品澄清条目（entry_id=%s），禁止重复升级", updatedItem.Code, updatedItem.LinkedEntryID)
+			}
+
+			var entryCodes []string
+			if err := tx.Model(&model.Entry{}).Where("req_id = ?", updatedItem.ReqID).Pluck("code", &entryCodes).Error; err != nil {
+				return err
+			}
+			used := make(map[string]bool, len(entryCodes))
+			for _, c := range entryCodes {
+				used[strings.TrimSpace(c)] = true
+			}
+			entryCode := nextPrefixedCode("VE", used)
+
+			groupKey := strings.TrimSpace(args.GroupKey)
+			if groupKey == "" {
+				groupKey = "核实转待决"
+			}
+			title := strings.TrimSpace(args.Title)
+			if title == "" {
+				title = truncateRunes(updatedItem.FactNeeded, 48)
+			}
+			resText := strings.TrimSpace(args.Result)
+			if resText == "" {
+				resText = updatedItem.Result
+			}
+			evText := strings.TrimSpace(args.Evidence)
+			if evText == "" {
+				evText = updatedItem.Evidence
+			}
+			bodyMD := strings.TrimSpace(args.BodyMD)
+			if bodyMD == "" {
+				var sb strings.Builder
+				fmt.Fprintf(&sb, "**来源待核实事项**：`%s`\n\n**待核实事实**：%s", updatedItem.Code, updatedItem.FactNeeded)
+				if updatedItem.Impact != "" {
+					fmt.Fprintf(&sb, "\n\n**影响范围**：%s", updatedItem.Impact)
+				}
+				if resText != "" {
+					fmt.Fprintf(&sb, "\n\n**核实发现**：%s", resText)
+				}
+				if evText != "" {
+					fmt.Fprintf(&sb, "\n\n**取证依据**：%s", evText)
+				}
+				sb.WriteString("\n\n**待产品确认**：请基于上述核实事实明确业务预期规则。")
+				bodyMD = sb.String()
+			}
+
+			createdEntry = model.Entry{
+				ID:          newMCPID("ent"),
+				ReqID:       updatedItem.ReqID,
+				Code:        entryCode,
+				GroupKey:    groupKey,
+				Severity:    severity,
+				Title:       title,
+				Kind:        "requirement",
+				BodyMD:      bodyMD,
+				ContentHash: contenthash.DigestMarkdown(title + "\n" + severity + "\n" + bodyMD),
+				SortOrder:   0,
+				Rev:         1,
+				UpdatedAt:   now,
+			}
+			if err := tx.Create(&createdEntry).Error; err != nil {
+				return fmt.Errorf("创建澄清条目失败: %w", err)
+			}
+
+			updatedItem.Status = model.VerifyEscalated
+			updatedItem.LinkedEntryID = createdEntry.ID
+			if strings.TrimSpace(args.Result) != "" {
+				updatedItem.Result = strings.TrimSpace(args.Result)
+			}
+			if strings.TrimSpace(args.Evidence) != "" {
+				updatedItem.Evidence = strings.TrimSpace(args.Evidence)
+			}
+			updatedItem.VerifiedBy = actorID
+			t := now
+			updatedItem.VerifiedAt = &t
+			updatedItem.UpdatedAt = now
+			if err := tx.Save(&updatedItem).Error; err != nil {
+				return fmt.Errorf("更新待核实事项失败: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"verification": updatedItem,
+			"entry":        createdEntry,
+		}, nil
+	}
+
+	var item model.VerificationItem
+	if err := db.Where("id = ?", itemID).First(&item).Error; err != nil {
+		return nil, fmt.Errorf("待核实事项 %q 不存在", itemID)
+	}
+	item.Status = action
+	if strings.TrimSpace(args.Result) != "" {
+		item.Result = strings.TrimSpace(args.Result)
+	}
+	if strings.TrimSpace(args.Evidence) != "" {
+		item.Evidence = strings.TrimSpace(args.Evidence)
+	}
+	item.VerifiedBy = actorID
+	if action == model.VerifyOpen {
+		item.VerifiedAt = nil
+	} else {
+		t := now
+		item.VerifiedAt = &t
+	}
+	item.UpdatedAt = now
+	if err := db.Save(&item).Error; err != nil {
+		return nil, fmt.Errorf("更新待核实事项失败: %w", err)
+	}
+	return map[string]any{"verification": item}, nil
+}
+
+func (e *Engine) handleSourceCoverageUpsert(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ReqID string `json:"req_id"`
+		Items []struct {
+			SourceKey  string   `json:"source_key"`
+			SourceKind string   `json:"source_kind,omitempty"`
+			Status     string   `json:"status"`
+			CPRefs     []string `json:"cp_refs,omitempty"`
+			Note       string   `json:"note,omitempty"`
+		} `json:"items"`
+	}
+	if err := decodeStrictJSON(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.ReqID) == "" {
+		return nil, fmt.Errorf("req_id 不能为空")
+	}
+	if len(args.Items) == 0 {
+		return nil, fmt.Errorf("items 不能为空")
+	}
+	if e.data == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	reqID := e.resolveReqID(ctx, args.ReqID)
+	db := e.data.DB(ctx)
+	var reqObj model.Req
+	if err := db.Where("id = ?", reqID).First(&reqObj).Error; err != nil {
+		return nil, fmt.Errorf("需求 %q 不存在", args.ReqID)
+	}
+
+	okCount := 0
+	failedCount := 0
+	results := make([]mcpBatchItemResult, 0, len(args.Items))
+	savedItems := make([]model.SourceCoverage, 0, len(args.Items))
+	now := time.Now().UTC()
+
+	for i, it := range args.Items {
+		sourceKey := strings.TrimSpace(it.SourceKey)
+		target := fmt.Sprintf("source_coverage[%d]", i)
+		if sourceKey != "" {
+			target = "source_coverage:" + sourceKey
+		}
+		if sourceKey == "" {
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: "source_key 不能为空"})
+			continue
+		}
+		sourceKind := strings.ToLower(strings.TrimSpace(it.SourceKind))
+		if sourceKind == "" {
+			sourceKind = "section"
+		}
+		switch sourceKind {
+		case "section", "attachment", "diagram", "table":
+		default:
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: fmt.Sprintf("source_kind 必须为 section|attachment|diagram|table（当前为 %q）", it.SourceKind)})
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(it.Status))
+		switch status {
+		case model.CoverageLinked, model.CoverageBackground, model.CoverageDuplicate, model.CoverageExcluded, model.CoverageUnreadable, model.CoverageUnchecked:
+		default:
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "INVALID_ARGUMENT", Message: fmt.Sprintf("status 必须为 linked|background|duplicate|excluded|unreadable|unchecked（当前为 %q）", it.Status)})
+			continue
+		}
+		refs := it.CPRefs
+		if refs == nil {
+			refs = []string{}
+		}
+		cpRefsJSON, _ := json.Marshal(refs)
+
+		var existing model.SourceCoverage
+		err := db.Where("req_id = ? AND source_key = ?", reqID, sourceKey).First(&existing).Error
+		if err == nil {
+			existing.SourceKind = sourceKind
+			existing.Status = status
+			existing.CPRefs = cpRefsJSON
+			existing.Note = strings.TrimSpace(it.Note)
+			existing.UpdatedAt = now
+			if saveErr := db.Save(&existing).Error; saveErr != nil {
+				failedCount++
+				results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "UPSERT_FAILED", Message: saveErr.Error()})
+				continue
+			}
+			okCount++
+			savedItems = append(savedItems, existing)
+			results = append(results, mcpBatchItemResult{Target: target, OK: true, ID: existing.ID})
+			continue
+		}
+
+		rec := model.SourceCoverage{
+			ID:         newMCPID("sc"),
+			ReqID:      reqID,
+			SourceKey:  sourceKey,
+			SourceKind: sourceKind,
+			Status:     status,
+			CPRefs:     cpRefsJSON,
+			Note:       strings.TrimSpace(it.Note),
+			UpdatedAt:  now,
+		}
+		if createErr := db.Create(&rec).Error; createErr != nil {
+			failedCount++
+			results = append(results, mcpBatchItemResult{Target: target, OK: false, ErrorCode: "UPSERT_FAILED", Message: createErr.Error()})
+			continue
+		}
+		okCount++
+		savedItems = append(savedItems, rec)
+		results = append(results, mcpBatchItemResult{Target: target, OK: true, ID: rec.ID})
+	}
+
+	return map[string]any{
+		"req_id":       reqID,
+		"ok_count":     okCount,
+		"failed_count": failedCount,
+		"results":      results,
+		"items":        savedItems,
+	}, nil
 }
