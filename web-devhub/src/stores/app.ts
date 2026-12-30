@@ -1,28 +1,27 @@
 import { defineStore } from 'pinia';
 import { authApi, devhubApi, type ReqSummary, type UserInfo, type Workspace } from '@/api/devhub';
-import { clearTokens, getToken } from '@/api/client';
+import { clearTokens, currentSession, getToken } from '@/api/client';
+import { usePerspectiveStore } from './perspective';
 
-export type ColorScheme = 'system' | 'light' | 'dark';
-export type UiStyle = 'mono' | 'modern';
+import { loadAppearance, type Appearance } from '@/appearance';
+import { readSetting, writeSetting } from '@/settings';
 
-function applyThemeAttrs(style: UiStyle, scheme: ColorScheme) {
-  document.documentElement.setAttribute('data-ui-style', style);
-  document.documentElement.setAttribute('data-color-scheme', scheme);
+function initialAppearance() {
+  const appearance = loadAppearance();
+  if (!readSetting('devhub_ui_style_v3')) writeSetting('devhub_ui_style_v3', appearance.uiStyle);
+  Object.assign(document.documentElement.dataset, appearance);
+  return appearance;
 }
-
-const initStyle = (localStorage.getItem('devhub_ui_style_v2') as UiStyle) || 'modern';
-const initScheme = (localStorage.getItem('devhub_theme') as ColorScheme) || 'system';
-applyThemeAttrs(initStyle, initScheme);
 
 export const useAppStore = defineStore('app', {
   state: () => ({
     user: null as UserInfo | null,
-    uiStyle: initStyle as UiStyle,
-    colorScheme: initScheme as ColorScheme,
+    ...initialAppearance(),
     workspaces: [] as Workspace[],
     reqs: [] as ReqSummary[],
-    activeWorkspaceId: localStorage.getItem('devhub_ws_id') || '',
+    activeWorkspaceId: readSetting('devhub_ws_id') || '',
     loadingContext: false,
+    contextError: '',
     toast: '',
     toastTone: 'ok' as 'ok' | 'danger',
   }),
@@ -36,31 +35,17 @@ export const useAppStore = defineStore('app', {
       }, 3200);
     },
 
-    setUiStyle(style: UiStyle) {
-      this.uiStyle = style;
-      localStorage.setItem('devhub_ui_style_v2', this.uiStyle);
-      applyThemeAttrs(this.uiStyle, this.colorScheme);
-    },
-
-    toggleUiStyle() {
-      this.setUiStyle(this.uiStyle === 'mono' ? 'modern' : 'mono');
-      this.notify(
-        this.uiStyle === 'mono'
-          ? '已切换为 A · spec-clarify 极简黑白风'
-          : '已切换为 B · Linear / 飞书现代协作风',
-      );
-    },
-
-    cycleColorScheme() {
-      const order: ColorScheme[] = ['system', 'light', 'dark'];
-      this.colorScheme = order[(order.indexOf(this.colorScheme) + 1) % order.length];
-      localStorage.setItem('devhub_theme', this.colorScheme);
-      applyThemeAttrs(this.uiStyle, this.colorScheme);
+    setAppearance(update: Partial<Appearance>) {
+      Object.assign(this, update);
+      Object.assign(document.documentElement.dataset, update);
+      if (update.uiStyle) writeSetting('devhub_ui_style_v3', update.uiStyle);
+      if (update.colorScheme) writeSetting('devhub_theme', update.colorScheme);
+      if (update.density) writeSetting('devhub_density', update.density);
     },
 
     setActiveWorkspace(id: string) {
       this.activeWorkspaceId = id;
-      localStorage.setItem('devhub_ws_id', id);
+      writeSetting('devhub_ws_id', id);
     },
 
     getReqById(id: string): ReqSummary | undefined {
@@ -69,19 +54,30 @@ export const useAppStore = defineStore('app', {
 
     async bootstrap() {
       if (!getToken()) return;
+      const auth = currentSession();
+      const perspective = usePerspectiveStore();
       this.loadingContext = true;
+      this.contextError = '';
       try {
-        const [me, wsRes, reqRes] = await Promise.all([
-          authApi.me().catch(() => null),
-          devhubApi.listWorkspaces().catch(() => ({ items: [] })),
-          devhubApi.listReqs().catch(() => ({ items: [] })),
+        const [me, wsRes, reqRes] = await Promise.allSettled([
+          authApi.me(),
+          devhubApi.listWorkspaces(),
+          devhubApi.listReqs(),
         ]);
-        this.user = me;
-        this.workspaces = wsRes.items || [];
-        this.reqs = reqRes.items || [];
-        if (!this.activeWorkspaceId && this.workspaces.length) {
-          this.setActiveWorkspace(this.workspaces[0].id);
+        if (auth.aborted) return;
+        if (me.status === 'fulfilled') {
+          this.user = me.value;
+          void perspective.start(me.value.id, auth);
         }
+        if (wsRes.status === 'fulfilled') {
+          this.workspaces = wsRes.value.items || [];
+          if (!this.workspaces.some((w) => w.id === this.activeWorkspaceId)) {
+            this.setActiveWorkspace(this.workspaces[0]?.id || '');
+          }
+        }
+        if (reqRes.status === 'fulfilled') this.reqs = reqRes.value.items || [];
+        const failure = [me, wsRes, reqRes].find((result) => result.status === 'rejected');
+        if (failure) this.contextError = failure.reason?.message || '工作区数据加载失败';
       } finally {
         this.loadingContext = false;
       }

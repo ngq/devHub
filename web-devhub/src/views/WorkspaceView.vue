@@ -1,311 +1,178 @@
 <template>
-  <div class="max-w-[1160px] w-full mx-auto px-8 py-8 flex flex-col gap-6">
-    <div class="flex items-end justify-between flex-wrap gap-3">
-      <div>
-        <h1 class="m-0 text-[24px] font-semibold tracking-tight">工作区与 Git 只读仓库</h1>
-        <p class="mt-1 mb-0 text-[13.5px]" style="color: var(--ink-3)">
-          支持远程 HTTPS 只读裸镜像（自动拉取全部分支，免手动挂载）与本地仓库，供方式 A（MCP）与方式 B（Web AI 审阅）共用。
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
-        <button type="button" class="dh-btn" @click="wsOpen = true">+ 新建工作区</button>
-        <button type="button" class="dh-btn dh-btn--primary" @click="repoOpen = true">+ 登记 Git 仓库</button>
-      </div>
+  <div class="workspace-page">
+    <header>
+      <h1>工作区与仓库</h1>
+      <button class="dh-btn" :class="{ 'dh-btn--primary': !app.workspaces.length }" @click="wsOpen = true">
+        <Plus :size="16" />新建工作区
+      </button>
+    </header>
+    <p v-if="app.loadingContext" role="status" class="empty">正在加载工作区…</p>
+    <div v-else-if="app.contextError" class="dh-alert dh-alert--danger" role="alert">
+      {{ app.contextError }} <button class="dh-btn" @click="app.bootstrap()">重试</button>
     </div>
-
-    <div class="dh-card flex flex-col gap-3">
-      <span class="text-[11.5px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
-        工作区 ({{ app.workspaces.length }})
-      </span>
-      <div class="flex flex-wrap gap-2">
-        <button
-          v-for="w in app.workspaces"
-          :key="w.id"
-          type="button"
-          class="dh-btn dh-btn--sm"
-          :class="app.activeWorkspaceId === w.id ? 'dh-btn--primary' : ''"
-          @click="selectWs(w.id)"
-        >
-          <span>{{ w.name }}</span>
-          <span class="mono text-[11px] opacity-75">{{ w.id }}</span>
-        </button>
-        <span v-if="!app.workspaces.length" class="text-[13px]" style="color: var(--ink-3)">
-          尚无工作区，请先创建。
-        </span>
+    <section v-else-if="!workspace" class="dh-card empty">
+      <h2>还没有工作区</h2>
+      <p>新建工作区后，就可以创建需求、登记 Git 仓库。</p>
+    </section>
+    <template v-else>
+      <div class="context">
+        <label for="workspace">当前工作区</label>
+        <select id="workspace" v-model="workspaceId" class="dh-select" :title="workspace.name">
+          <option v-for="ws in app.workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
+        </select>
+        <span class="mono">ID: {{ workspace.id }}</span>
+        <router-link class="dh-btn dh-btn--ghost" to="/reqs/new">新建需求 <ArrowRight :size="14" /></router-link>
       </div>
-    </div>
-
-    <div class="dh-card flex flex-col gap-3">
-      <span class="text-[11.5px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
-        已登记仓库 ({{ repos.length }})
-      </span>
-      <div v-if="!repos.length" class="text-[13px] py-6 text-center" style="color: var(--ink-3)">
-        当前工作区暂无登记仓库，点击右上角「+ 登记 Git 仓库」接入 GitHub / GitLab / Gitee 或本地仓库。
-      </div>
-
-      <div
-        v-for="r in repos"
-        :key="r.id"
-        class="p-4 border flex flex-col gap-2.5"
-        style="border-color: var(--rule); border-radius: var(--radius)"
-      >
-        <div class="flex items-center justify-between flex-wrap gap-2">
+      <section class="repositories">
+        <header>
           <div>
-            <div class="flex items-center gap-2">
-              <span class="font-semibold text-[15px]">{{ r.name }}</span>
-              <span class="dh-tag mono">{{ r.default_branch }}</span>
-              <span
-                class="dh-tag"
-                :class="r.sync_status === 'ready' ? 'dh-tag--applied' : r.sync_status === 'error' ? 'dh-tag--blocking' : ''"
-              >
-                {{ r.sync_status || 'idle' }}
+            <h2>只读 Git 仓库</h2>
+            <p>登记远程 HTTPS 镜像或服务端本地仓库，供 MCP 和 Web AI 审阅代码。</p>
+          </div>
+          <button class="dh-btn dh-btn--primary" @click="openRepo()"><Plus :size="16" />登记仓库</button>
+        </header>
+        <div v-if="repoError" class="dh-alert dh-alert--danger" role="alert">
+          {{ repoError }} <button class="dh-btn" @click="loadRepos()">重试</button>
+        </div>
+        <p v-else-if="loadingRepos && !repos.length" class="empty" role="status">正在加载仓库…</p>
+        <div v-else-if="!repos.length" class="empty">
+          <GitBranch :size="24" aria-hidden="true" />
+          <h2>尚未登记仓库</h2>
+          <p>可以先创建需求，稍后再关联代码库。</p>
+        </div>
+        <article v-for="r in repos" :key="r.id">
+          <div class="repo">
+            <div class="min-w-0">
+              <div class="summary">
+                <strong>{{ r.name }}</strong>
+                <span v-if="r.default_branch" class="dh-tag mono"><GitBranch :size="12" />{{ r.default_branch }}</span>
+                <span v-if="r.sync_status" class="dh-tag" :class="{ 'dh-tag--applied': r.sync_status === 'ready', 'dh-tag--blocking': r.sync_status === 'error' }">
+                  {{ syncLabels[r.sync_status] || r.sync_status }}
+                </span>
+                <span v-if="r.has_auth_token" class="dh-tag">已配置私有令牌</span>
+              </div>
+              <p class="mono">{{ r.remote_url || r.local_path }} <span v-if="r.head_commit">· HEAD {{ r.head_commit.slice(0, 8) }}</span></p>
+              <p v-if="r.sync_error" class="error">同步错误：{{ r.sync_error }}</p>
+            </div>
+            <div class="actions">
+              <button class="dh-btn dh-btn--sm" :disabled="syncing[r.id]" @click="syncRepo(r.id)">
+                <RefreshCw :size="14" :class="{ 'animate-spin': syncing[r.id] }" />{{ syncing[r.id] ? '同步中…' : '拉取同步' }}
+              </button>
+              <button class="dh-btn dh-btn--sm" :aria-expanded="!!expandedRefs[r.id]" @click="toggleRefs(r.id)">{{ expandedRefs[r.id] ? '收起分支' : '查看分支' }}</button>
+              <button class="dh-btn dh-btn--sm dh-btn--ghost" @click="openRepo(r)">编辑</button>
+              <button class="dh-btn dh-btn--sm dh-btn--ghost dh-btn--danger" @click="deleteTarget = r">移除</button>
+            </div>
+          </div>
+          <div v-if="expandedRefs[r.id]" class="refs">
+            <span v-if="loadingRefs[r.id]" role="status">正在加载分支…</span>
+            <span v-else-if="refErrors[r.id]" class="error" role="alert">{{ refErrors[r.id] }} <button class="dh-btn dh-btn--sm" @click="loadRefs(r.id)">重试</button></span>
+            <span v-else-if="!refsMap[r.id]?.length">暂无分支信息，请先拉取同步。</span>
+            <template v-else>
+              <span v-for="item in refsMap[r.id]" :key="`${item.kind}:${item.name}`" class="dh-tag mono">
+                {{ item.kind === 'tag' ? '标签：' : '' }}{{ item.name }} <span>{{ item.commit }}</span>
               </span>
-              <span v-if="r.has_auth_token" class="dh-tag dh-tag--accent">已配私有 Token</span>
-            </div>
-            <div class="mono text-[12px] mt-1" style="color: var(--ink-3)">
-              {{ r.remote_url || r.local_path }}
-              <span v-if="r.head_commit" class="ml-2">HEAD: {{ r.head_commit.slice(0, 8) }}</span>
-            </div>
-            <div v-if="r.sync_error" class="text-[12px] mt-1" style="color: var(--dot-danger)">
-              同步错误：{{ r.sync_error }}
-            </div>
+            </template>
           </div>
+        </article>
+      </section>
+    </template>
 
-          <div class="flex items-center gap-1.5">
-            <button type="button" class="dh-btn dh-btn--sm" @click="openEditRepo(r)">编辑</button>
-            <button type="button" class="dh-btn dh-btn--sm" @click="toggleRefs(r.id)">
-              <GitBranch :size="13" />
-              <span>{{ expandedRefs[r.id] ? '收起分支' : '查看分支' }}</span>
-            </button>
-            <button
-              type="button"
-              class="dh-btn dh-btn--primary dh-btn--sm"
-              :disabled="syncingId === r.id"
-              @click="syncRepo(r.id)"
-            >
-              <RefreshCw :size="13" :class="{ 'animate-spin': syncingId === r.id }" />
-              <span>{{ syncingId === r.id ? '同步中…' : '拉取同步' }}</span>
-            </button>
-            <button type="button" class="dh-btn dh-btn--sm dh-btn--danger" @click="removeRepo(r)">删除</button>
-          </div>
-        </div>
-
-        <div
-          v-if="expandedRefs[r.id]"
-          class="pt-2.5 flex flex-wrap gap-1.5"
-          style="border-top: 1px dashed var(--rule)"
-        >
-          <span v-if="!refsMap[r.id]?.length" class="text-[12px]" style="color: var(--ink-3)">
-            暂无分支信息，请先点击「拉取同步」。
-          </span>
-          <span v-for="refItem in refsMap[r.id]" :key="`${refItem.kind}:${refItem.name}`" class="dh-tag mono">
-            {{ refItem.kind === 'tag' ? '🏷 ' : '' }}{{ refItem.name }}
-            <span class="opacity-60">{{ refItem.commit }}</span>
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <UiDialog :open="wsOpen" title="新建工作区" @update:open="wsOpen = $event">
-      <div class="flex flex-col gap-3">
-        <input v-model="wsName" class="dh-input" placeholder="如：核心交易研发组" />
-        <div class="flex justify-end gap-2">
+    <UiDialog v-model:open="wsOpen" title="新建工作区">
+      <form @submit.prevent="createWs">
+        <label>工作区名称<input v-model="wsName" class="dh-input" required autofocus placeholder="如：核心交易研发组" /></label>
+        <div class="actions">
           <button type="button" class="dh-btn" @click="wsOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--primary" @click="createWs">创建</button>
+          <button class="dh-btn dh-btn--primary" :disabled="creatingWs || !wsName.trim()">{{ creatingWs ? '创建中…' : '创建工作区' }}</button>
         </div>
-      </div>
+      </form>
     </UiDialog>
-
-    <UiDialog :open="repoOpen" title="登记只读 Git 仓库" @update:open="repoOpen = $event">
-      <div class="flex flex-col gap-3">
-        <div class="flex gap-1.5">
-          <button
-            type="button"
-            class="dh-btn dh-btn--sm flex-1"
-            :class="repoMode === 'remote' ? 'dh-btn--primary' : ''"
-            @click="repoMode = 'remote'"
-          >
-            远程 HTTPS 只读拉取（推荐）
-          </button>
-          <button
-            type="button"
-            class="dh-btn dh-btn--sm flex-1"
-            :class="repoMode === 'local' ? 'dh-btn--primary' : ''"
-            @click="repoMode = 'local'"
-          >
-            服务端本地目录
-          </button>
+    <UiDialog v-model:open="repoOpen" :title="form.id ? '编辑仓库配置' : '登记只读 Git 仓库'">
+      <form @submit.prevent="saveRepo">
+        <p>工作区：{{ workspace?.name }}</p>
+        <div v-if="!form.id" class="actions" role="group" aria-label="仓库来源">
+          <button type="button" class="dh-btn flex-1" :aria-pressed="remote" @click="remote = true">远程 HTTPS</button>
+          <button type="button" class="dh-btn flex-1" :aria-pressed="!remote" @click="remote = false">服务端本地目录</button>
         </div>
-
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">仓库名称</label>
-          <input v-model="repoForm.name" class="dh-input" placeholder="如：order-service" />
-        </div>
-
-        <template v-if="repoMode === 'remote'">
-          <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">Git HTTPS 地址</label>
-            <input v-model="repoForm.remote_url" class="dh-input mono" placeholder="https://github.com/org/repo.git" />
-          </div>
-          <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">
-              只读 Access Token（私有库选填，不会回传前端）
-            </label>
-            <input v-model="repoForm.auth_token" class="dh-input mono" type="password" placeholder="ghp_... / glpat-..." />
-          </div>
+        <label>仓库名称<input v-model="form.name" class="dh-input" required placeholder="如：order-service" /></label>
+        <template v-if="remote">
+          <label>Git HTTPS 地址<input v-model="form.remote_url" class="dh-input mono" type="url" required placeholder="https://github.com/org/repo.git" /></label>
+          <label>只读 Access Token（{{ form.id ? '留空保留原令牌' : '私有仓库选填' }}）
+            <input v-model="form.auth_token" class="dh-input mono" type="password" autocomplete="new-password" />
+          </label>
         </template>
-
-        <div v-else class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">服务端本地路径</label>
-          <input v-model="repoForm.local_path" class="dh-input mono" placeholder="/srv/repos/devhub" />
-        </div>
-
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">默认分支</label>
-          <input v-model="repoForm.default_branch" class="dh-input mono" placeholder="main" />
-        </div>
-
-        <div class="flex justify-end gap-2 mt-1">
+        <label v-else>服务端本地路径<input v-model="form.local_path" class="dh-input mono" required placeholder="/srv/repos/devhub" /></label>
+        <label>默认分支<input v-model="form.default_branch" class="dh-input mono" placeholder="main" /></label>
+        <div class="actions">
           <button type="button" class="dh-btn" @click="repoOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--primary" :disabled="creatingRepo" @click="createRepo">
-            {{ creatingRepo ? '登记并拉取中…' : '登记仓库' }}
+          <button class="dh-btn dh-btn--primary" :disabled="savingRepo || !form.name.trim() || !(remote ? form.remote_url : form.local_path).trim()">
+            {{ savingRepo ? '保存中…' : form.id ? '保存修改' : '登记仓库' }}
           </button>
         </div>
-      </div>
+      </form>
     </UiDialog>
-    <!-- Edit Repo Dialog -->
-    <UiDialog :open="editRepoOpen" title="编辑仓库配置（可更换私有 Token）" @update:open="editRepoOpen = $event">
-      <div class="flex flex-col gap-3">
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">仓库名称</label>
-          <input v-model="editForm.name" class="dh-input" />
-        </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">远程 HTTPS 地址</label>
-          <input v-model="editForm.remote_url" class="dh-input mono" />
-        </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">新只读 Access Token（留空保持原 Token 不变）</label>
-          <input v-model="editForm.auth_token" class="dh-input mono" type="password" placeholder="留空则不修改" />
-        </div>
-        <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">默认分支</label>
-          <input v-model="editForm.default_branch" class="dh-input mono" />
-        </div>
-        <div class="flex justify-end gap-2 mt-1">
-          <button type="button" class="dh-btn" @click="editRepoOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--primary" @click="saveEditRepo">保存修改</button>
-        </div>
-      </div>
-    </UiDialog>
-
-    <!-- Confirm Remove Repo Dialog -->
-    <UiDialog :open="deleteRepoOpen" title="确认移除仓库" @update:open="deleteRepoOpen = $event">
-      <div class="flex flex-col gap-3.5">
-        <p class="m-0 text-[13px] leading-relaxed" style="color: var(--ink-2)">
-          确定要移除仓库 <strong style="color: var(--ink)">「{{ deleteRepoTarget?.name }}」</strong> 的登记记录吗？
-        </p>
-        <div class="flex justify-end gap-2 mt-1">
-          <button type="button" class="dh-btn" @click="deleteRepoOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--danger" :disabled="deletingRepo" @click="confirmRemoveRepo">
-            {{ deletingRepo ? '移除中…' : '确认移除' }}
-          </button>
-        </div>
+    <UiDialog :open="!!deleteTarget" title="确认移除仓库" @update:open="deleteTarget = null">
+      <p>确定要移除仓库「<strong>{{ deleteTarget?.name }}</strong>」的登记记录吗？</p>
+      <div class="actions">
+        <button class="dh-btn" @click="deleteTarget = null">取消</button>
+        <button class="dh-btn dh-btn--danger" :disabled="deletingRepo" @click="confirmRemoveRepo">{{ deletingRepo ? '移除中…' : '确认移除' }}</button>
       </div>
     </UiDialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
-import { GitBranch, RefreshCw } from 'lucide-vue-next';
+import { computed, reactive, ref, watch } from 'vue';
+import { ArrowRight, GitBranch, Plus, RefreshCw } from 'lucide-vue-next';
 import { devhubApi, type GitRef, type Repo } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
 import UiDialog from '@/components/ui/UiDialog.vue';
 
 const app = useAppStore();
+const workspaceId = computed({ get: () => app.activeWorkspaceId, set: id => app.setActiveWorkspace(id) });
+const workspace = computed(() => app.workspaces.find(w => w.id === workspaceId.value));
 const repos = ref<Repo[]>([]);
-const syncingId = ref('');
+const repoError = ref('');
+const loadingRepos = ref(false);
+const syncLabels: Record<string, string> = { ready: '已就绪', error: '同步失败', syncing: '同步中', idle: '空闲' };
+const syncing = reactive<Record<string, boolean>>({});
 const expandedRefs = reactive<Record<string, boolean>>({});
 const refsMap = reactive<Record<string, GitRef[]>>({});
-
+const loadingRefs = reactive<Record<string, boolean>>({});
+const refErrors = reactive<Record<string, string>>({});
 const wsOpen = ref(false);
 const wsName = ref('');
+const creatingWs = ref(false);
 const repoOpen = ref(false);
-const repoMode = ref<'remote' | 'local'>('remote');
-const creatingRepo = ref(false);
-const repoForm = reactive({
-  name: '',
-  remote_url: '',
-  auth_token: '',
-  local_path: '',
-  default_branch: 'main',
-});
-const editRepoOpen = ref(false);
-const editForm = reactive({ id: '', name: '', remote_url: '', auth_token: '', default_branch: '' });
-const deleteRepoOpen = ref(false);
+const remote = ref(true);
+const savingRepo = ref(false);
+const form = reactive({ id: '', name: '', remote_url: '', auth_token: '', local_path: '', default_branch: 'main' });
 const deletingRepo = ref(false);
-const deleteRepoTarget = ref<Repo | null>(null);
+const deleteTarget = ref<Repo | null>(null);
 
-function openEditRepo(r: Repo) {
-  editForm.id = r.id;
-  editForm.name = r.name;
-  editForm.remote_url = r.remote_url || '';
-  editForm.auth_token = '';
-  editForm.default_branch = r.default_branch || 'main';
-  editRepoOpen.value = true;
-}
-
-async function saveEditRepo() {
-  try {
-    await devhubApi.updateRepo(editForm.id, {
-      name: editForm.name,
-      remote_url: editForm.remote_url,
-      auth_token: editForm.auth_token,
-      default_branch: editForm.default_branch,
-    });
-    editRepoOpen.value = false;
-    app.notify('仓库配置已更新');
-    await loadRepos();
-  } catch (e: any) {
-    app.notify(e?.message || '更新失败', 'danger');
-  }
-}
-
-function removeRepo(r: Repo) {
-  deleteRepoTarget.value = r;
-  deleteRepoOpen.value = true;
-}
-
-async function confirmRemoveRepo() {
-  if (!deleteRepoTarget.value) return;
-  deletingRepo.value = true;
-  try {
-    const target = deleteRepoTarget.value;
-    await devhubApi.deleteRepo(target.id);
-    deleteRepoOpen.value = false;
-    deleteRepoTarget.value = null;
-    app.notify(`已移除仓库 ${target.name}`);
-    await loadRepos();
-  } catch (e: any) {
-    app.notify(e?.message || '移除失败', 'danger');
-  } finally {
-    deletingRepo.value = false;
-  }
-}
+let repoRequest = 0;
+watch(() => workspace.value?.id, () => {
+  repos.value = [];
+  void loadRepos();
+}, { immediate: true });
 
 async function loadRepos() {
-  const res = await devhubApi.listRepos(app.activeWorkspaceId || undefined);
-  repos.value = res.items || [];
-}
-
-function selectWs(id: string) {
-  app.setActiveWorkspace(id);
-  loadRepos();
+  const request = ++repoRequest;
+  if (!workspace.value) return;
+  repoError.value = '';
+  loadingRepos.value = true;
+  try {
+    const res = await devhubApi.listRepos(workspace.value.id);
+    if (request === repoRequest) repos.value = res.items || [];
+  } catch (e: any) {
+    if (request === repoRequest) repoError.value = e?.message || '加载仓库失败';
+  } finally {
+    if (request === repoRequest) loadingRepos.value = false;
+  }
 }
 
 async function createWs() {
-  if (!wsName.value.trim()) return;
+  if (creatingWs.value || !wsName.value.trim()) return;
+  creatingWs.value = true;
   try {
     const ws = await devhubApi.createWorkspace(wsName.value.trim());
     wsOpen.value = false;
@@ -315,67 +182,119 @@ async function createWs() {
     app.notify(`已创建工作区 ${ws.name}`);
   } catch (e: any) {
     app.notify(e?.message || '创建失败', 'danger');
-  }
+  } finally { creatingWs.value = false; }
 }
 
-async function createRepo() {
-  if (!app.activeWorkspaceId || !repoForm.name.trim()) {
-    app.notify('请先选择工作区并填写仓库名', 'danger');
-    return;
-  }
-  creatingRepo.value = true;
+function openRepo(repo?: Repo) {
+  form.id = repo?.id || '';
+  form.name = repo?.name || '';
+  form.remote_url = repo?.remote_url || '';
+  form.auth_token = '';
+  form.local_path = repo?.local_path || '';
+  form.default_branch = repo?.default_branch || 'main';
+  remote.value = !repo || !!repo.remote_url;
+  repoOpen.value = true;
+}
+watch(repoOpen, open => { if (!open) form.auth_token = ''; });
+
+async function saveRepo() {
+  if (savingRepo.value || !workspace.value) return;
+  savingRepo.value = true;
+  const payload = {
+    name: form.name.trim(),
+    remote_url: remote.value ? form.remote_url.trim() : undefined,
+    auth_token: remote.value ? form.auth_token.trim() : undefined,
+    local_path: remote.value ? undefined : form.local_path.trim(),
+    default_branch: form.default_branch.trim() || 'main',
+  };
   try {
-    await devhubApi.createRepo({
-      workspace_id: app.activeWorkspaceId,
-      name: repoForm.name.trim(),
-      remote_url: repoMode.value === 'remote' ? repoForm.remote_url.trim() : undefined,
-      auth_token: repoMode.value === 'remote' ? repoForm.auth_token.trim() : undefined,
-      local_path: repoMode.value === 'local' ? repoForm.local_path.trim() : undefined,
-      default_branch: repoForm.default_branch.trim() || 'main',
-    });
+    if (form.id) await devhubApi.updateRepo(form.id, payload);
+    else await devhubApi.createRepo({ workspace_id: workspace.value.id, ...payload });
     repoOpen.value = false;
-    repoForm.name = '';
-    repoForm.remote_url = '';
-    repoForm.auth_token = '';
-    repoForm.local_path = '';
-    app.notify('仓库登记成功');
+    app.notify(form.id ? '仓库配置已更新' : '仓库登记成功');
     await loadRepos();
   } catch (e: any) {
-    app.notify(e?.message || '登记失败', 'danger');
-  } finally {
-    creatingRepo.value = false;
-  }
+    app.notify(e?.message || '保存仓库失败', 'danger');
+  } finally { savingRepo.value = false; }
+}
+
+async function confirmRemoveRepo() {
+  if (deletingRepo.value || !deleteTarget.value) return;
+  deletingRepo.value = true;
+  try {
+    const target = deleteTarget.value;
+    await devhubApi.deleteRepo(target.id);
+    deleteTarget.value = null;
+    app.notify(`已移除仓库 ${target.name}`);
+    await loadRepos();
+  } catch (e: any) {
+    app.notify(e?.message || '移除失败', 'danger');
+  } finally { deletingRepo.value = false; }
 }
 
 async function syncRepo(id: string) {
-  syncingId.value = id;
+  if (syncing[id]) return;
+  syncing[id] = true;
   try {
     await devhubApi.syncRepo(id);
     app.notify('仓库同步完成');
-    await loadRepos();
-    if (expandedRefs[id]) {
-      const r = await devhubApi.listRepoRefs(id);
-      refsMap[id] = r.items || [];
-    }
+    if (expandedRefs[id]) void loadRefs(id);
   } catch (e: any) {
     app.notify(e?.message || '同步失败', 'danger');
-    await loadRepos();
   } finally {
-    syncingId.value = '';
+    await loadRepos();
+    syncing[id] = false;
   }
 }
 
-async function toggleRefs(id: string) {
+function toggleRefs(id: string) {
   expandedRefs[id] = !expandedRefs[id];
-  if (expandedRefs[id]) {
-    try {
-      const r = await devhubApi.listRepoRefs(id);
-      refsMap[id] = r.items || [];
-    } catch {
-      refsMap[id] = [];
-    }
-  }
+  if (expandedRefs[id]) void loadRefs(id);
 }
-
-onMounted(loadRepos);
+async function loadRefs(id: string) {
+  if (loadingRefs[id]) return;
+  loadingRefs[id] = true;
+  refErrors[id] = '';
+  try {
+    const res = await devhubApi.listRepoRefs(id);
+    refsMap[id] = res.items || [];
+  } catch (e: any) {
+    refErrors[id] = e?.message || '加载分支失败';
+  } finally { loadingRefs[id] = false; }
+}
 </script>
+
+<style scoped>
+.workspace-page { width: 100%; max-width: 1160px; margin-inline: auto; padding: var(--page-pad); }
+.workspace-page, form, p, .summary .dh-tag, .refs .dh-tag { overflow-wrap: anywhere; }
+header, .context, .summary, .repo, .actions, .refs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+header, .repo { justify-content: space-between; gap: 12px; }
+header { margin-bottom: 20px; }
+h1, h2 { margin: 0; color: var(--ink); font-size: 24px; font-weight: 600; }
+h2 { font-size: 18px; }
+p, .context, .empty, .refs { font-size: 13px; color: var(--ink-3); }
+p { margin: 4px 0 0; }
+.context { margin-bottom: 24px; }
+.context select { width: min(300px, 100%); }
+.context a { margin-left: auto; color: var(--accent); }
+.mono { font-size: 12px; }
+.repositories { border: 1px solid var(--rule); border-radius: 10px; background: var(--surface-0); }
+.repositories header, article { padding: var(--card-pad); margin: 0; }
+article, .repositories .empty { border-top: 1px solid var(--rule); }
+.repo > :first-child { flex: 1 1 320px; }
+.refs { margin-top: 12px; }
+.summary .dh-tag, .refs .dh-tag { flex-wrap: wrap; height: auto; min-height: 22px; white-space: normal; }
+.refs .dh-tag span { color: var(--ink-3); }
+.error { color: var(--dot-danger); }
+.empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 48px 16px; }
+.actions { justify-content: flex-end; }
+form, form label { display: grid; gap: 16px; }
+form label { min-width: 0; gap: 4px; font-size: 13px; }
+form [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 767px) {
+  .context select { flex: 1 1 60%; min-width: 0; }
+  .context span { max-width: 100%; }
+  article .actions { gap: 4px; justify-content: start; }
+  article button { padding-inline: 8px; }
+}
+</style>

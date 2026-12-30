@@ -8,6 +8,7 @@ import (
 	"github.com/ngq/admin-platform/internal/module/artifact"
 	"github.com/ngq/admin-platform/internal/module/audit"
 	"github.com/ngq/admin-platform/internal/module/clarify"
+	"github.com/ngq/admin-platform/internal/module/document"
 	"github.com/ngq/admin-platform/internal/module/iam"
 	"github.com/ngq/admin-platform/internal/module/mcpserver"
 	"github.com/ngq/admin-platform/internal/module/setup"
@@ -51,6 +52,7 @@ func newTestRouteRegistry() *RouteRegistry {
 			iam.NewButtonHandler(nil),
 			iam.NewAPIHandler(nil),
 			iam.NewPATHandler(nil),
+			iam.NewPerspectiveHandler(nil),
 		),
 		NewSystemRoutes(
 			system.NewParamHandler(nil),
@@ -63,6 +65,7 @@ func newTestRouteRegistry() *RouteRegistry {
 		),
 		NewWorkspaceRoutes(workspace.NewHandler(nil)),
 		NewClarifyRoutes(clarify.NewHandler(nil)),
+		NewDocumentRoutes(document.NewHandler(nil), clarify.NewHandler(nil)),
 		NewArtifactRoutes(artifact.NewHandler(nil)),
 		NewMCPServerRoutes(mcpserver.NewHandler(nil)),
 	)
@@ -95,6 +98,8 @@ func TestRouteRegistry_NoDuplicateRoutesAndExactSnapshot(t *testing.T) {
 		"POST /api/v1/auth/password",
 		"GET /api/v1/auth/codes",
 		"GET /api/v1/menu/all",
+		"GET /api/v1/devhub/me/perspective",
+		"POST /api/v1/devhub/me/perspective",
 		"GET /api/v1/system/dashboard",
 		"GET /api/v1/system/info",
 		"GET /api/v1/system/health",
@@ -229,6 +234,35 @@ func TestRouteRegistry_NoDuplicateRoutesAndExactSnapshot(t *testing.T) {
 		"GET /api/v1/devhub/reqs/:id/gate",
 		"GET /api/v1/devhub/reqs/:id/readiness",
 		"POST /api/v1/devhub/reqs/:id/advance",
+		"GET /api/v1/devhub/docs",
+		"POST /api/v1/devhub/docs",
+		"GET /api/v1/devhub/docs/people",
+		"GET /api/v1/devhub/docs/:doc_id",
+		"POST /api/v1/devhub/docs/:doc_id/update",
+		"POST /api/v1/devhub/docs/:doc_id/sync",
+		"GET /api/v1/devhub/docs/:doc_id/members",
+		"GET /api/v1/devhub/docs/:doc_id/versions",
+		"POST /api/v1/devhub/docs/:doc_id/versions",
+		"POST /api/v1/devhub/docs/:doc_id/versions/:version_id/restore",
+		"POST /api/v1/devhub/docs/:doc_id/test-coverage",
+		"POST /api/v1/devhub/docs/:doc_id/files",
+		"GET /api/v1/devhub/docs/:doc_id/files/:file_id",
+		"GET /api/v1/devhub/docs/:doc_id/reviews",
+		"POST /api/v1/devhub/docs/:doc_id/reviews",
+		"POST /api/v1/devhub/docs/:doc_id/reviews/:review_id/replies",
+		"POST /api/v1/devhub/docs/:doc_id/reviews/:review_id",
+		"POST /api/v1/devhub/docs/:doc_id/assist",
+		"POST /api/v1/devhub/docs/:doc_id/assist/transfer",
+		"GET /api/v1/devhub/docs/:doc_id/delivery",
+		"POST /api/v1/devhub/docs/:doc_id/publish",
+		"POST /api/v1/devhub/docs/:doc_id/advance",
+		"POST /api/v1/devhub/docs/:doc_id/freeze",
+		"POST /api/v1/devhub/docs/:doc_id/changes",
+		"POST /api/v1/devhub/docs/:doc_id/changes/:cr_id/accept",
+		"POST /api/v1/devhub/docs/:doc_id/trace-blocks",
+		"POST /api/v1/devhub/docs/:doc_id/test-results",
+		"POST /api/v1/devhub/docs/:doc_id/acceptance",
+		"GET /api/v1/devhub/docs/:doc_id/handoffs/:version",
 		"GET /api/v1/devhub/mcp/health",
 		"POST /mcp",
 		"GET /api/v1/devhub/tokens",
@@ -259,21 +293,23 @@ func TestRouteRegistry_ServerModeIsolation(t *testing.T) {
 	userReg := routesync.NewRegistry()
 	rr.Register(userReg.Wrap(noopRouter{}), ServerModeUser, Middlewares{})
 	for _, r := range userReg.Routes() {
-		if r.Path == "/api/v1/users" || r.Path == "/api/v1/roles" || r.Path == "/api/v1/operation-logs" {
+		switch r.Path {
+		case "/api/v1/users", "/api/v1/roles", "/api/v1/operation-logs", "/api/v1/devhub/me/perspective":
 			t.Fatalf("admin route %s %s should not be mounted in SERVER_MODE=user", r.Method, r.Path)
 		}
 	}
 
 	adminReg := routesync.NewRegistry()
 	rr.Register(adminReg.Wrap(noopRouter{}), ServerModeAdmin, Middlewares{})
-	hasUsers := false
-	for _, r := range adminReg.Routes() {
-		if r.Method == http.MethodGet && r.Path == "/api/v1/users" {
-			hasUsers = true
-			break
-		}
+	required := map[string]bool{
+		"GET /api/v1/users":                  true,
+		"GET /api/v1/devhub/me/perspective":  true,
+		"POST /api/v1/devhub/me/perspective": true,
 	}
-	if !hasUsers {
-		t.Fatal("expected admin routes to be mounted in SERVER_MODE=admin")
+	for _, r := range adminReg.Routes() {
+		delete(required, r.Method+" "+r.Path)
+	}
+	for route := range required {
+		t.Errorf("missing route %s in SERVER_MODE=admin", route)
 	}
 }

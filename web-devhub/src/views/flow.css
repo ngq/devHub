@@ -1,0 +1,40 @@
+.flow-page {
+  width: 100%;
+  max-width: 1320px;
+  margin-inline: auto;
+  padding: var(--page-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-pad);
+  overflow-wrap: anywhere;
+}
+.flow-page > * { flex-shrink: 0; min-width: 0; }
+.flow-heading, .flow-row, .flow-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.flow-actions { gap: 8px; justify-content: flex-start; }
+.flow-heading h2 { font-weight: 600; font-size: 24px; line-height: 1.35; }
+.flow-heading p, .flow-note { color: var(--ink-3); font-size: 13px; margin-top: 4px; }
+.flow-page h3 { font-weight: 600; font-size: 18px; }
+.flow-row { min-height: var(--row-height); padding-block: 8px; }
+.flow-row + .flow-row { border-top: 1px solid var(--rule); }
+.flow-page .dh-tag { max-width: 100%; white-space: normal; min-height: 22px; height: auto; }
+.flow-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.flow-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.flow-column > h3 { min-height: var(--nav-height); padding-inline: 4px; font-size: 14px; }
+.flow-column > .dh-card { min-width: 0; padding: min(16px, var(--card-pad)); }
+.flow-column > .flow-note { text-align: center; padding-block: 12px; border-top: 1px solid var(--rule); }
+.flow-page .dh-alert { overflow-wrap: anywhere; }
+.flow-page :is(.dh-btn, .dh-select, .dh-input), .flow-actions .dh-btn { min-height: var(--control-height); max-width: 100%; }
+@media (pointer: coarse) {
+  .flow-page :is(.dh-btn, .dh-select, .dh-input), .flow-actions .dh-btn { min-height: 44px; }
+}

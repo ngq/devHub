@@ -43,6 +43,7 @@ type RouteRegistry struct {
 	Audit     *AuditRoutes
 	Workspace *WorkspaceRoutes
 	Clarify   *ClarifyRoutes
+	Document  *DocumentRoutes
 	Artifact  *ArtifactRoutes
 	MCPServer *MCPServerRoutes
 }
@@ -54,6 +55,7 @@ func NewRouteRegistry(
 	auditRoutes *AuditRoutes,
 	workspaceRoutes *WorkspaceRoutes,
 	clarifyRoutes *ClarifyRoutes,
+	documentRoutes *DocumentRoutes,
 	artifactRoutes *ArtifactRoutes,
 	mcpServerRoutes *MCPServerRoutes,
 ) *RouteRegistry {
@@ -64,6 +66,7 @@ func NewRouteRegistry(
 		Audit:     auditRoutes,
 		Workspace: workspaceRoutes,
 		Clarify:   clarifyRoutes,
+		Document:  documentRoutes,
 		Artifact:  artifactRoutes,
 		MCPServer: mcpServerRoutes,
 	}
@@ -127,6 +130,9 @@ func (r *RouteRegistry) Register(root gorp.Router, mode ServerMode, mw Middlewar
 		}
 		if r.Clarify != nil {
 			r.Clarify.RegisterAdminAuth(adminAuth)
+		}
+		if r.Document != nil {
+			r.Document.RegisterAdminAuth(adminAuth)
 		}
 		if r.Artifact != nil {
 			r.Artifact.RegisterAdminAuth(adminAuth)

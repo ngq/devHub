@@ -16,6 +16,21 @@ const router = createRouter({
       component: () => import('@/views/HomeView.vue'),
     },
     {
+      path: '/docs/:docId?',
+      name: 'documents',
+      component: () => import('@/views/DocumentsView.vue'),
+    },
+    {
+      path: '/docs/:docId/versions/:versionId',
+      name: 'document-version',
+      component: () => import('@/views/DocVersionView.vue'),
+    },
+    {
+      path: '/docs/:docId/files/:fileId',
+      name: 'doc-file',
+      component: () => import('@/views/DocFileView.vue'),
+    },
+    {
       path: '/workspace',
       name: 'workspace',
       component: () => import('@/views/WorkspaceView.vue'),

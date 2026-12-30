@@ -12,6 +12,7 @@ import (
 	"github.com/ngq/admin-platform/internal/pkg/errors"
 	"github.com/ngq/admin-platform/internal/pkg/qualitylint"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Service struct {
@@ -552,12 +553,12 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 			}
 		}
 
-	case model.StageTest:
+	case model.StageTest, model.StageAccept:
 		testCases, err := s.store.ListArtifacts(ctx, reqID, "test_case")
 		if err != nil {
 			recordCheckFailed("dh_artifact", "查询测试用例产物失败", err)
 		} else {
-			if len(testCases) == 0 {
+			if stage == model.StageTest && len(testCases) == 0 {
 				res.Missing = append(res.Missing, GateIssue{
 					Severity: "hard", Type: "missing_test_case", Target: reqID,
 					Desc: "尚未产出测试用例产物（test_case）",
@@ -569,8 +570,12 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 					recordCheckFailed("dh_block", fmt.Sprintf("查询测试用例 %s 块列表失败", tc.ID), blkErr)
 					continue
 				}
+				if len(blks) == 0 {
+					res.Missing = append(res.Missing, GateIssue{Severity: "hard", Type: "empty_test_case", Target: tc.ID,
+						Desc: fmt.Sprintf("测试用例产物 %s 没有用例内容", tc.Title)})
+				}
 				for _, b := range blks {
-					if b.Origin != model.OriginConfirmed {
+					if b.Origin != model.OriginConfirmed || strings.TrimSpace(b.ContentMD) == "" {
 						res.Missing = append(res.Missing, GateIssue{
 							Severity: "hard", Type: "unconfirmed_test_case", Target: b.Anchor,
 							Desc: fmt.Sprintf("测试用例块 %s 尚未确认（confirmed）", b.Anchor),
@@ -580,7 +585,9 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 			}
 		}
 
-	case model.StageAccept:
+		if stage != model.StageAccept {
+			break
+		}
 		if stale, err := s.store.ListStaleArtifacts(ctx, reqID, ""); err != nil {
 			recordCheckFailed("v_stale_artifact", "查询陈旧产物引用失败", err)
 		} else if len(stale) > 0 {
@@ -763,18 +770,22 @@ func (s *Service) evaluateGate(ctx context.Context, reqID, stage string, persist
 	return res, nil
 }
 
-// AdvanceStage 是需求阶段转移的唯一合法入口：禁止 AI 推进，内部强制调用 EvaluateGate。
+// AdvanceStage is the legacy workbench/MCP entry point. A linked document
+// must instead pass its owner's revision, coverage and signature checks.
 func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID, actorKind, changelog string) (*GateResult, error) {
+	return s.advanceStage(ctx, reqID, targetStage, actorID, actorKind, changelog, false)
+}
+
+// AdvanceDocumentStage is called only inside the locked document transaction.
+func (s *Service) AdvanceDocumentStage(ctx context.Context, reqID, targetStage, actorID, actorKind, changelog string) (*GateResult, error) {
+	return s.advanceStage(ctx, reqID, targetStage, actorID, actorKind, changelog, true)
+}
+
+func (s *Service) advanceStage(ctx context.Context, reqID, targetStage, actorID, actorKind, changelog string, document bool) (*GateResult, error) {
 	if strings.EqualFold(actorKind, "ai") {
 		return nil, errors.Forbidden("AI 角色禁止推进阶段或冻结基线")
 	}
-	gateRes, err := s.EvaluateGate(ctx, reqID, targetStage)
-	if err != nil {
-		return nil, err
-	}
-	if !gateRes.Passed {
-		return gateRes, nil
-	}
+	var gateRes *GateResult
 
 	nextStage := targetStage
 	nextStatus := "clarifying"
@@ -802,11 +813,30 @@ func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID,
 		nextStatus = "accepted"
 	}
 
-	err = s.store.DB(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.store.DB(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		var req model.Req
-		if err := tx.Where("id = ? AND archived_at IS NULL", reqID).First(&req).Error; err != nil {
-			return errors.NotFound("需求不存在或已归档")
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND archived_at IS NULL", reqID).First(&req).Error; err != nil {
+			if stderrors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.NotFound("需求不存在或已归档")
+			}
+			return err
+		}
+		var linked bool
+		if err := tx.Raw(`SELECT EXISTS (SELECT FROM dh_document WHERE req_id = ?)`, reqID).Scan(&linked).Error; err != nil {
+			return err
+		}
+		if document != linked || document && req.CurrentStage != targetStage {
+			return errors.Conflict("请从关联文档的研发交付面板核对并推进当前阶段")
+		}
+		if err := EnsureTestWritable(&req); err != nil {
+			return err
+		}
+		svc := NewService(NewStore(s.store.data.WithTx(tx)))
+		var err error
+		gateRes, err = svc.EvaluateGate(ctx, reqID, targetStage)
+		if err != nil || !gateRes.Passed {
+			return err
 		}
 
 		updates := map[string]any{
@@ -829,8 +859,12 @@ func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID,
 			updates["version_minor"] = minor
 
 			var blocks []model.Block
-			if art, err := s.store.GetReqSpecArtifact(ctx, reqID); err == nil && art != nil {
-				_ = tx.Where("artifact_id = ?", art.ID).Order("anchor ASC").Find(&blocks).Error
+			if art, err := svc.store.GetReqSpecArtifact(ctx, reqID); err == nil && art != nil {
+				if err := tx.Where("artifact_id = ?", art.ID).Order("anchor ASC").Find(&blocks).Error; err != nil {
+					return err
+				}
+			} else if !stderrors.Is(err, gorm.ErrRecordNotFound) {
+				return err
 			}
 			snapJSON, _ := json.Marshal(map[string]any{
 				"req_key": req.Key,
@@ -842,6 +876,17 @@ func (s *Service) AdvanceStage(ctx context.Context, reqID, targetStage, actorID,
 				VALUES (?, ?, ?, ?, 'frozen', ?::jsonb, ?, ?, ?)
 			`, newID("ver"), reqID, verStr, req.Version, string(snapJSON), changelog, actorID, now).Error; err != nil {
 				return err
+			}
+			if document {
+				// Carry the approved obligations forward, not their executions.
+				// Preserve old revisions so stale links require explicit review.
+				if err := tx.Exec(`INSERT INTO dh_doc_test_coverage
+					(req_id, version, source_rev, ac_id, ac_rev, test_id, test_rev, required, actor_id)
+					SELECT req_id, ?, source_rev, ac_id, ac_rev, test_id, test_rev, TRUE, actor_id
+					FROM v_doc_test_coverage WHERE req_id = ? AND version = ? AND required`,
+					verStr, reqID, req.Version).Error; err != nil {
+					return err
+				}
 			}
 		}
 

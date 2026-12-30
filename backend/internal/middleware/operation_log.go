@@ -73,10 +73,15 @@ func OperationLog(writer OperationLogWriter, config *OperationLogConfig) gorp.Mi
 				}
 			}
 
+			// Drafts, selections and model instructions are private to document members.
+			isDoc := path == "/api/v1/devhub/docs" || strings.HasPrefix(path, "/api/v1/devhub/docs/")
+			if isDoc && strings.HasSuffix(path, "/sync") {
+				skipMethod = true // periodic presence exchange, not an audited publication
+			}
 			startTime := time.Now()
 
 			var requestBody string
-			if config.RecordBody && !skipMethod && ctx.Request() != nil && ctx.Request().Body != nil {
+			if config.RecordBody && !isDoc && !skipMethod && ctx.Request() != nil && ctx.Request().Body != nil {
 				ct := strings.ToLower(strings.TrimSpace(ctx.GetHeader("Content-Type")))
 				if strings.HasPrefix(ct, "multipart/") || strings.HasPrefix(ct, "application/octet-stream") {
 					requestBody = "[binary/multipart body omitted]"

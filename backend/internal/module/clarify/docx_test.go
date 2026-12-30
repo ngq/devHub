@@ -3,8 +3,7 @@ package clarify
 import (
 	"archive/zip"
 	"bytes"
-	"os"
-	"path/filepath"
+	"context"
 	"strings"
 	"testing"
 )
@@ -56,8 +55,8 @@ func TestImportDocxArchive_ConvertsHeadingsTablesAndImages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tmpDir := t.TempDir()
-	res, err := ImportDocxArchive(tmpDir, "req_docx_01", "需求说明书.docx", buf.Bytes())
+	db := assetFixture(t)
+	res, err := importDocxArchive(context.Background(), db, "req_docx_01", "需求说明书.docx", buf.Bytes())
 	if err != nil {
 		t.Fatalf("ImportDocxArchive failed: %v", err)
 	}
@@ -76,7 +75,5 @@ func TestImportDocxArchive_ConvertsHeadingsTablesAndImages(t *testing.T) {
 	if res.AssetCount != 1 {
 		t.Fatalf("expected 1 extracted image, got %d", res.AssetCount)
 	}
-	if _, err := os.Stat(filepath.Join(tmpDir, "req_docx_01", "docx_media", "image1.png")); err != nil {
-		t.Fatalf("expected extracted image on disk: %v", err)
-	}
+	expectAsset(t, db, "req_docx_01", "docx_media/image1.png", "\x89PNG\r\n\x1a\nfake-docx-img")
 }

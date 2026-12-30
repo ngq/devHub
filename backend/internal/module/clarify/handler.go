@@ -288,26 +288,6 @@ func (h *Handler) BatchUpsert(ctx gorp.Context) {
 	httpx.Success(ctx, res)
 }
 
-func actorIDFromContext(ctx gorp.Context) string {
-	if id, ok := middleware.GetPATIdentity(ctx); ok && id != nil {
-		if id.UserID > 0 {
-			return fmt.Sprintf("u:%d", id.UserID)
-		}
-		if s := strings.TrimSpace(id.Username); s != "" {
-			return s
-		}
-	}
-	if claims, ok := gorp.ClaimsFromContext(ctx); ok && claims != nil {
-		return fmt.Sprintf("u:%d", claims.SubjectID)
-	}
-	if v, ok := ctx.Get("username"); ok {
-		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func actorMetaFromContext(ctx gorp.Context) (actorID, actorRole, actorKind string) {
 	actorKind = "human"
 	if id, ok := middleware.GetPATIdentity(ctx); ok && id != nil {
@@ -332,7 +312,7 @@ func actorMetaFromContext(ctx gorp.Context) (actorID, actorRole, actorKind strin
 		}
 	}
 	if actorID == "" {
-		actorID = actorIDFromContext(ctx)
+		actorID = middleware.ActorID(ctx)
 	}
 	if v, ok := ctx.Get("actor_kind"); ok && actorKind == "human" {
 		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
@@ -392,7 +372,7 @@ func (h *Handler) ResolveVerification(ctx gorp.Context) {
 		req.Status,
 		req.Result,
 		req.Evidence,
-		actorIDFromContext(ctx),
+		middleware.ActorID(ctx),
 	)
 	if err != nil {
 		httpx.Error(ctx, err)
@@ -419,7 +399,7 @@ func (h *Handler) EscalateVerification(ctx gorp.Context) {
 		req.Severity,
 		req.Title,
 		req.BodyMD,
-		actorIDFromContext(ctx),
+		middleware.ActorID(ctx),
 	)
 	if err != nil {
 		httpx.Error(ctx, err)

@@ -1,11 +1,9 @@
 <template>
-  <div class="max-w-[1200px] w-full mx-auto px-8 py-8 flex flex-col gap-5">
-    <div class="flex items-end justify-between flex-wrap gap-3 pb-3.5" style="border-bottom: 1px solid var(--rule)">
+  <div class="flow-page">
+    <div class="flow-heading">
       <div>
-        <h2 class="m-0 text-[20px] font-semibold tracking-tight">实施切片计划（s4_plan）与依赖波次</h2>
-        <p class="mt-1 mb-0 text-[13px]" style="color: var(--ink-3)">
-          按依赖层级自动分层（Wave 0 可直接并行），拆完后可一键同步到「工位看板」开始编码交付。
-        </p>
+        <h2>实施切片计划</h2>
+        <p>按依赖分组，Wave 0 可并行开发。核对变更点和验收覆盖后，再同步到工位。</p>
       </div>
       <div class="flex items-center flex-wrap gap-2">
         <button type="button" class="dh-btn dh-btn--sm" :disabled="aiPlanning" @click="runAIPlan">
@@ -33,142 +31,59 @@
       </div>
     </div>
 
-    <!-- Top Readiness Summary Bar -->
-    <div v-if="readiness" class="dh-card p-4 flex flex-col gap-3">
-      <div class="flex items-center justify-between flex-wrap gap-2">
-        <div class="flex items-center flex-wrap gap-2">
-          <span class="text-[12px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
-            就绪度总览
-          </span>
-          <span class="dh-tag" :class="readinessStatusTagClass">
-            <span class="dh-tag__dot" />{{ readinessStatusLabel }}
-          </span>
+    <p v-if="loading" class="flow-note" role="status">正在读取实施计划和门禁…</p>
+    <div v-else-if="!readiness || taskError || changesError" role="alert" class="dh-alert dh-alert--danger flow-heading">
+      <span>部分数据读取失败：{{ [!readiness && '门禁', taskError && '实施切片', changesError && '变更请求'].filter(Boolean).join('、') }}</span>
+      <button class="dh-btn" @click="load">重试</button>
+    </div>
+    <section v-if="readiness" class="flex flex-col gap-3">
+      <div class="flow-heading">
+        <div class="flow-actions">
+          <h3>就绪度</h3>
           <span v-if="readiness.risk_level" class="dh-tag" :class="readiness.risk_level === 'strict' ? 'dh-tag--blocking' : ''">
             风险：{{ riskLevelLabel(readiness.risk_level) }}
           </span>
-          <span class="mono text-[11px]" style="color: var(--ink-4)">
-            阶段 {{ readiness.current_stage }}
-          </span>
         </div>
-
-        <div class="flex items-center gap-2">
-          <router-link
-            :to="`/reqs/${reqId}/clarify?tab=verifications`"
-            class="dh-btn dh-btn--ghost dh-btn--sm"
-          >
-            查看待核实
-          </router-link>
-          <router-link
-            :to="`/reqs/${reqId}/clarify?tab=source_coverage`"
-            class="dh-btn dh-btn--ghost dh-btn--sm"
-          >
-            来源覆盖 ({{ readiness.source_coverage_summary?.total ?? 0 }})
-          </router-link>
+        <div class="flow-actions">
+          <RouterLink :to="`/reqs/${reqId}/clarify?tab=verifications`" class="dh-btn dh-btn--sm">
+            待核实 <span v-if="readiness.gate?.summary" class="mono">{{ readiness.gate.summary.pending_verify_count }}</span>
+          </RouterLink>
+          <RouterLink :to="`/reqs/${reqId}/clarify?tab=source_coverage`" class="dh-btn dh-btn--sm">
+            来源覆盖 <span v-if="readiness.source_coverage_summary" class="mono">{{ readiness.source_coverage_summary.total }}</span>
+          </RouterLink>
           <button type="button" class="dh-btn dh-btn--sm" :disabled="loadingReadiness" @click="loadReadiness">
-            <RefreshCw :size="12.5" :class="{ 'animate-spin': loadingReadiness }" />
-            <span>刷新</span>
+            <RefreshCw :size="13" :class="{ 'animate-spin': loadingReadiness }" />刷新
           </button>
         </div>
       </div>
-
-      <!-- Gate Alert when check_failed / pending_verification / blocked -->
-      <GateResultAlert
-        v-if="readiness.gate && readinessGateEffectiveStatus !== 'ready'"
-        :gate="readiness.gate"
-      />
-
-      <!-- Summary Counters (NEVER show 100% when !has_eval_targets) -->
-      <div
-        v-if="readinessSummary && !readinessSummary.has_eval_targets"
-        class="px-3.5 py-2.5 rounded-[var(--radius)] flex items-center justify-between flex-wrap gap-2 text-[12.5px]"
-        style="background: var(--surface-1); border: 1px dashed var(--rule-strong); color: var(--ink-2)"
-      >
-        <span>
-          <strong>暂无评估对象</strong> — 当前尚无可供评估的变更点或实施切片，就绪度不会按 100% 计。
-        </span>
-        <router-link :to="`/reqs/${reqId}/clarify`" class="dh-btn dh-btn--sm">前往澄清工作台 →</router-link>
+      <GateResultAlert v-if="readiness.gate" :gate="readiness.gate" />
+      <p v-else class="dh-alert dh-alert--warn" role="status">暂无门禁结果，请刷新后查看。</p>
+      <div v-if="readiness.gate?.summary && !readiness.gate.summary.has_eval_targets" class="flow-heading">
+        <span>暂无评估对象，请先识别变更点或添加实施切片。</span>
+        <RouterLink :to="`/reqs/${reqId}/clarify`" class="dh-btn dh-btn--sm">前往澄清工作台</RouterLink>
       </div>
-
-      <div v-else-if="readinessSummary" class="grid grid-cols-2 sm:grid-cols-5 gap-2">
-        <div class="readiness-metric">
-          <span class="text-[11px]" style="color: var(--ink-3)">可推进</span>
-          <span class="mono text-[18px] font-semibold" style="color: var(--dot-ok)">
-            {{ readinessSummary.ready_count }}
-          </span>
-        </div>
-        <div
-          class="readiness-metric"
-          :class="{ 'is-danger': readinessSummary.blocked_count > 0 }"
-        >
-          <span class="text-[11px]" style="color: var(--ink-3)">阻塞</span>
-          <span
-            class="mono text-[18px] font-semibold"
-            :style="{ color: readinessSummary.blocked_count > 0 ? 'var(--dot-danger)' : 'var(--ink-2)' }"
-          >
-            {{ readinessSummary.blocked_count }}
-          </span>
-        </div>
-        <router-link
-          :to="`/reqs/${reqId}/clarify?tab=verifications`"
-          class="readiness-metric readiness-metric--link"
-          :class="{ 'is-warn': readinessSummary.pending_verify_count > 0 }"
-        >
-          <span class="text-[11px]" style="color: var(--ink-3)">待核实</span>
-          <span
-            class="mono text-[18px] font-semibold"
-            :style="{ color: readinessSummary.pending_verify_count > 0 ? 'var(--dot-open)' : 'var(--ink-2)' }"
-          >
-            {{ readinessSummary.pending_verify_count }}
-          </span>
-        </router-link>
-        <router-link
-          :to="`/reqs/${reqId}/clarify?tab=source_coverage`"
-          class="readiness-metric readiness-metric--link"
-          :class="{ 'is-warn': readinessSummary.unchecked_source_count > 0 }"
-        >
-          <span class="text-[11px]" style="color: var(--ink-3)">未检查来源</span>
-          <span
-            class="mono text-[18px] font-semibold"
-            :style="{ color: readinessSummary.unchecked_source_count > 0 ? 'var(--dot-open)' : 'var(--ink-2)' }"
-          >
-            {{ readinessSummary.unchecked_source_count }}
-          </span>
-        </router-link>
-        <div
-          class="readiness-metric"
-          :class="{ 'is-danger': readinessSummary.failed_check_count > 0 }"
-        >
-          <span class="text-[11px]" style="color: var(--ink-3)">检查失败</span>
-          <span
-            class="mono text-[18px] font-semibold"
-            :style="{ color: readinessSummary.failed_check_count > 0 ? 'var(--dot-danger)' : 'var(--ink-2)' }"
-          >
-            {{ readinessSummary.failed_check_count }}
-          </span>
-        </div>
-      </div>
-    </div>
+    </section>
 
     <!-- Collapsible Traceability Matrix -->
     <div v-if="readiness" class="dh-card p-0 overflow-hidden">
       <div
-        class="px-4 py-3 flex items-center justify-between flex-wrap gap-2 cursor-pointer select-none"
+        class="px-4 py-2 flex items-center justify-between flex-wrap gap-2"
         style="background: var(--surface-1); border-bottom: 1px solid var(--rule)"
-        @click="matrixExpanded = !matrixExpanded"
       >
-        <div class="flex items-center gap-2">
+        <button class="dh-btn dh-btn--ghost" :aria-expanded="matrixExpanded" @click="matrixExpanded = !matrixExpanded">
           <ChevronDown v-if="matrixExpanded" :size="15" style="color: var(--ink-3)" />
           <ChevronRight v-else :size="15" style="color: var(--ink-3)" />
           <span class="text-[13px] font-semibold" style="color: var(--ink)">追踪矩阵</span>
-          <span class="dh-tag mono text-[11px]">{{ traceabilityRows.length }} 变更点</span>
-        </div>
+          <span class="dh-tag mono">{{ traceabilityRows.length }} 变更点</span>
+        </button>
 
         <div v-if="matrixExpanded && traceabilityRows.length" class="flex items-center gap-1 flex-wrap" @click.stop>
           <button
             v-for="f in matrixStatusFilters"
             :key="f.key"
             type="button"
-            class="dh-btn dh-btn--ghost dh-btn--sm h-6 px-2 text-[11.5px]"
+            class="dh-btn dh-btn--ghost dh-btn--sm"
+            :aria-pressed="matrixFilter === f.key"
             :style="
               matrixFilter === f.key
                 ? { background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: '600' }
@@ -193,16 +108,17 @@
           <span v-else>当前状态下暂无匹配的变更点。</span>
         </div>
 
-        <div v-else class="overflow-x-auto">
-          <table class="w-full border-collapse text-[12.5px]">
+        <div v-else class="overflow-x-auto" tabindex="0" role="region" aria-label="变更点追踪矩阵，可横向滚动">
+          <table class="matrix w-full border-collapse text-[13px]">
+            <caption class="sr-only">变更点、阻塞原因及关联证据</caption>
             <thead>
               <tr style="background: var(--surface-0); border-bottom: 1px solid var(--rule); color: var(--ink-3)">
                 <th class="text-left font-semibold px-3.5 py-2.5 text-[11.5px] min-w-[200px]">变更点</th>
+                <th class="text-left font-semibold px-3 py-2 min-w-[150px]">状态 / 阻塞原因</th>
                 <th class="text-left font-semibold px-3 py-2.5 text-[11.5px] min-w-[160px]">关联澄清</th>
                 <th class="text-left font-semibold px-3 py-2.5 text-[11.5px] min-w-[160px]">待核实</th>
                 <th class="text-left font-semibold px-3 py-2.5 text-[11.5px] min-w-[110px]">验收 AC</th>
                 <th class="text-left font-semibold px-3 py-2.5 text-[11.5px] min-w-[160px]">实施任务</th>
-                <th class="text-left font-semibold px-3.5 py-2.5 text-[11.5px] min-w-[150px]">状态 / 阻塞原因</th>
               </tr>
             </thead>
             <tbody>
@@ -225,6 +141,10 @@
                   <div class="leading-snug" style="color: var(--ink)">{{ row.req_text }}</div>
                 </td>
 
+                <td class="px-3 align-top">
+                  <span class="dh-tag" :class="traceStatusTagClass(row.status)">{{ traceStatusLabel(row.status) }}</span>
+                  <p v-if="row.blocker" class="mt-1">{{ row.blocker }}</p>
+                </td>
                 <!-- 关联澄清 -->
                 <td class="px-3 py-2.5 align-top">
                   <div v-if="row.linked_entries?.length" class="flex flex-col gap-1">
@@ -237,10 +157,7 @@
                     >
                       <span class="mono font-semibold shrink-0">{{ ent.code }}</span>
                       <span class="truncate">{{ ent.title }}</span>
-                      <span
-                        class="w-1.5 h-1.5 rounded-full shrink-0 ml-auto"
-                        :style="{ background: ent.state === 'clarified' ? 'var(--dot-ok)' : 'var(--dot-open)' }"
-                      />
+                      <span class="dh-tag ml-auto">{{ ent.state }}</span>
                     </router-link>
                   </div>
                   <span v-else style="color: var(--ink-4)">-</span>
@@ -258,17 +175,7 @@
                     >
                       <span class="mono font-semibold shrink-0">{{ ver.code }}</span>
                       <span class="truncate">{{ ver.fact_needed }}</span>
-                      <span
-                        class="w-1.5 h-1.5 rounded-full shrink-0 ml-auto"
-                        :style="{
-                          background:
-                            ver.status === 'verified' || ver.status === 'not_applicable'
-                              ? 'var(--dot-ok)'
-                              : ver.status === 'stale'
-                                ? 'var(--dot-danger)'
-                                : 'var(--dot-open)',
-                        }"
-                      />
+                      <span class="dh-tag ml-auto">{{ ver.status }}</span>
                     </router-link>
                   </div>
                   <span v-else style="color: var(--ink-4)">-</span>
@@ -308,17 +215,6 @@
                   <span v-else style="color: var(--ink-4)">-</span>
                 </td>
 
-                <!-- 状态 / 阻塞原因 -->
-                <td class="px-3.5 py-2.5 align-top">
-                  <div class="flex flex-col gap-1 items-start">
-                    <span class="dh-tag text-[11px]" :class="traceStatusTagClass(row.status)">
-                      <span class="dh-tag__dot" />{{ traceStatusLabel(row.status) }}
-                    </span>
-                    <span v-if="row.blocker" class="text-[11.5px] leading-snug" style="color: var(--dot-danger)">
-                      {{ row.blocker }}
-                    </span>
-                  </div>
-                </td>
               </tr>
             </tbody>
           </table>
@@ -326,7 +222,7 @@
       </div>
     </div>
 
-    <div v-if="uncovered.length" class="dh-alert dh-alert--warn">
+    <div v-if="uncovered.length" class="dh-alert dh-alert--warn" role="status">
       <strong>尚有 {{ uncovered.length }} 个非 reuse 变更点未被任何实施切片覆盖：</strong>
       <ul class="mt-1.5 mb-0 pl-5 text-[12.5px]">
         <li v-for="cp in uncovered" :key="cp.cp_id">
@@ -336,28 +232,27 @@
     </div>
 
     <!-- Wave Dependency Columns -->
-    <div v-if="!tasks.length" class="dh-card text-center py-14 flex flex-col items-center" style="color: var(--ink-3)">
+    <div v-if="!loading && !taskError && !tasks.length" class="dh-card text-center flex flex-col items-center" style="color: var(--ink-3)">
       <div class="w-11 h-11 rounded-2xl flex items-center justify-center mb-3" style="background: var(--accent-soft); color: var(--accent)">
         <Sparkles :size="20" />
       </div>
       <p class="m-0 text-[14px] font-medium" style="color: var(--ink)">暂无实施切片</p>
       <p class="mt-1 mb-4 text-[12.5px]">点击「AI 一键拆切片」自动基于最终规格生成，或手动新增切片。</p>
-      <div class="flex gap-2">
-        <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" @click="runAIPlan">AI 一键拆切片</button>
+      <div class="flow-actions">
+        <button type="button" class="dh-btn dh-btn--primary dh-btn--sm" :disabled="aiPlanning" @click="runAIPlan">AI 一键拆切片</button>
         <button type="button" class="dh-btn dh-btn--sm" @click="taskOpen = true">+ 手动新增切片</button>
       </div>
     </div>
 
-    <div v-else class="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+    <div v-else-if="tasks.length" class="flow-board">
       <div
         v-for="wave in waves"
         :key="wave.level"
-        class="dh-card dh-card--muted p-3.5 flex flex-col gap-2.5"
+        class="flow-column"
       >
-        <div class="flex items-center justify-between pb-2" style="border-bottom: 1px solid var(--rule)">
-          <span class="mono text-[12px] font-semibold">Wave {{ wave.level }}</span>
-          <span class="dh-tag mono">{{ wave.items.length }} 切片</span>
-        </div>
+        <h3 class="flex items-center justify-between mono">
+          Wave {{ wave.level }} <span class="dh-tag mono">{{ wave.items.length }} 切片</span>
+        </h3>
 
         <div v-for="t in wave.items" :key="t.id || t.code" class="dh-card p-3 flex flex-col gap-1.5">
           <div class="flex items-center justify-between gap-1">
@@ -375,7 +270,7 @@
           </div>
           <div
             v-if="t.verify_cmd"
-            class="mono text-[11px] px-2 py-1 rounded truncate"
+            class="mono text-[12px] px-2 py-1 rounded whitespace-pre-wrap"
             style="background: var(--surface-code); color: var(--ink-2)"
             :title="t.verify_cmd"
           >
@@ -386,16 +281,13 @@
     </div>
 
     <!-- Change Requests -->
-    <div class="dh-card flex flex-col gap-2.5">
-      <span class="text-[11.5px] font-semibold uppercase tracking-wide" style="color: var(--ink-3)">
-        冻结后变更请求 ({{ changeRequests.length }})
-      </span>
+    <div v-if="!loading && !changesError" class="dh-card flex flex-col gap-2">
+      <h3>冻结后变更请求 · {{ changeRequests.length }}</h3>
       <div v-if="!changeRequests.length" class="text-[13px]" style="color: var(--ink-3)">暂无变更请求。</div>
       <div
         v-for="cr in changeRequests"
         :key="cr.id"
-        class="flex items-center justify-between gap-3 p-3 border"
-        style="border-color: var(--rule); border-radius: var(--radius)"
+        class="flow-row"
       >
         <div>
           <span class="mono text-[12px] font-semibold mr-2">{{ cr.id }}</span>
@@ -407,7 +299,7 @@
             v-if="cr.status === 'open'"
             type="button"
             class="dh-btn dh-btn--primary dh-btn--sm"
-            @click="acceptCR(cr.id)"
+            @click="approval = cr"
           >
             批准升版
           </button>
@@ -415,11 +307,24 @@
       </div>
     </div>
 
+    <UiDialog :open="!!approval" title="确认批准升版" @update:open="approval = undefined">
+      <div v-if="approval" class="dh-alert dh-alert--warn wrap-anywhere">
+        <strong>{{ app.getReqById(reqId)?.key }} · {{ app.getReqById(reqId)?.version }}</strong>
+        <p>批准后将变更当前需求版本，请核对变更请求 {{ approval.id }}。</p>
+        <p>{{ approval.reason }}</p>
+      </div>
+      <div class="flex flex-wrap justify-end gap-2">
+        <button class="dh-btn" @click="approval = undefined">取消</button>
+        <button class="dh-btn dh-btn--primary" :disabled="saving" @click="acceptCR">确认批准升版</button>
+      </div>
+    </UiDialog>
+
     <!-- AI Plan SSE Dialog -->
     <UiDialog :open="planDialogOpen" title="AI 基于规格拆解垂直切片（SSE）" wide @update:open="planDialogOpen = $event">
       <div class="flex flex-col gap-3">
         <div
-          class="p-3.5 flex flex-col gap-2 max-h-[240px] overflow-y-auto"
+          class="p-3.5 flex flex-col gap-2 max-h-[240px] overflow-y-auto wrap-anywhere"
+          role="log" tabindex="0" aria-label="切片生成进度"
           style="background: var(--surface-1); border: 1px solid var(--rule); border-radius: var(--radius)"
         >
           <div v-for="(ev, i) in planEvents" :key="i" class="flex items-center gap-2 text-[12.5px]">
@@ -431,13 +336,13 @@
             <span class="mono text-[10.5px]" style="color: var(--ink-4)">{{ ev.stage }}</span>
           </div>
         </div>
-        <div v-if="planError" class="dh-alert dh-alert--danger flex items-center justify-between flex-wrap gap-2">
+        <div v-if="planError" role="alert" class="dh-alert dh-alert--danger flex items-center justify-between flex-wrap gap-2">
           <span>{{ planError }}</span>
           <router-link to="/tokens" class="dh-btn dh-btn--sm" @click="planDialogOpen = false">
             前往配置大模型 Key →
           </router-link>
         </div>
-        <div v-if="planResult" class="dh-alert dh-alert--ok">
+        <div v-if="planResult" role="status" class="dh-alert dh-alert--ok">
           <strong>{{ planResult.summary || `已生成 ${planResult.created_tasks} 个垂直切片` }}</strong>
         </div>
         <div class="flex justify-end gap-2">
@@ -457,34 +362,34 @@
     <!-- Add Task Dialog -->
     <UiDialog :open="taskOpen" title="新增垂直切片" @update:open="taskOpen = $event">
       <div class="flex flex-col gap-3">
-        <div class="grid grid-cols-2 gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">切片编号</label>
-            <input v-model="newTask.id" class="dh-input mono" placeholder="t_01" />
+            <label for="plan-id" class="text-[12px] font-medium" style="color: var(--ink-2)">切片编号</label>
+<input id="plan-id" v-model="newTask.id" class="dh-input mono" placeholder="t_01" />
           </div>
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">类型</label>
-            <select v-model="newTask.slice_type" class="dh-select">
+            <label for="plan-type" class="text-[12px] font-medium" style="color: var(--ink-2)">类型</label>
+<select id="plan-type" v-model="newTask.slice_type" class="dh-select">
               <option value="vertical">vertical（垂直切片）</option>
               <option value="horizontal">horizontal（横向基础）</option>
             </select>
           </div>
         </div>
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">切片标题</label>
-          <input v-model="newTask.title" class="dh-input" placeholder="如：[后端] 实现订单结算幂等扣款接口" />
+          <label for="plan-name" class="text-[12px] font-medium" style="color: var(--ink-2)">切片标题</label>
+<input id="plan-name" v-model="newTask.title" class="dh-input" placeholder="如：[后端] 实现订单结算幂等扣款接口" />
         </div>
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">前置依赖（逗号分隔，选填）</label>
-          <input v-model="newTask.depsText" class="dh-input mono" placeholder="t_01,t_02" />
+          <label for="plan-deps" class="text-[12px] font-medium" style="color: var(--ink-2)">前置依赖（逗号分隔，选填）</label>
+<input id="plan-deps" v-model="newTask.depsText" class="dh-input mono" placeholder="t_01,t_02" />
         </div>
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">验证命令 (verify_cmd)</label>
-          <input v-model="newTask.verify_cmd" class="dh-input mono" placeholder="go test ./internal/module/order/..." />
+          <label for="plan-check" class="text-[12px] font-medium" style="color: var(--ink-2)">验证命令 (verify_cmd)</label>
+<input id="plan-check" v-model="newTask.verify_cmd" class="dh-input mono" placeholder="go test ./internal/module/order/..." />
         </div>
         <div class="flex justify-end gap-2 mt-1">
           <button type="button" class="dh-btn" @click="taskOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--primary" @click="saveTask">保存切片</button>
+          <button type="button" class="dh-btn dh-btn--primary" :disabled="saving || !newTask.title.trim()" @click="saveTask">保存切片</button>
         </div>
       </div>
     </UiDialog>
@@ -492,10 +397,10 @@
     <!-- Create CR Dialog -->
     <UiDialog :open="crOpen" title="发起冻结后变更请求" @update:open="crOpen = $event">
       <div class="flex flex-col gap-3">
-        <textarea v-model="crReason" class="dh-textarea" rows="4" placeholder="说明为何需要修订已冻结基线及影响范围…" />
+        <label>变更原因与影响范围<textarea v-model="crReason" class="dh-textarea" rows="4" placeholder="说明为何需要修订已冻结基线及影响范围…" /></label>
         <div class="flex justify-end gap-2">
           <button type="button" class="dh-btn" @click="crOpen = false">取消</button>
-          <button type="button" class="dh-btn dh-btn--primary" @click="submitCR">提交</button>
+          <button type="button" class="dh-btn dh-btn--primary" :disabled="saving || !crReason.trim()" @click="submitCR">提交</button>
         </div>
       </div>
     </UiDialog>
@@ -518,7 +423,6 @@ import {
   devhubApi,
   RISK_LEVELS,
   type ChangeRequestItem,
-  type GateStatus,
   type ReadinessResponse,
   type RiskLevel,
   type TraceabilityRow,
@@ -539,6 +443,11 @@ const uncovered = ref<UncoveredCP[]>([]);
 const changeRequests = ref<ChangeRequestItem[]>([]);
 const readiness = ref<ReadinessResponse | null>(null);
 const loadingReadiness = ref(false);
+const loading = ref(false);
+const taskError = ref(false);
+const changesError = ref(false);
+const saving = ref(false);
+const approval = ref<ChangeRequestItem>();
 const matrixExpanded = ref(true);
 const matrixFilter = ref<'all' | 'blocked' | 'pending_verification' | 'ready' | 'reuse'>('all');
 const syncingWI = ref(false);
@@ -599,36 +508,7 @@ const waves = computed(() => {
     .map(([level, items]) => ({ level, items }));
 });
 
-const readinessSummary = computed(() => readiness.value?.gate?.summary || null);
 const traceabilityRows = computed<TraceabilityRow[]>(() => readiness.value?.traceability_rows || []);
-
-const readinessGateEffectiveStatus = computed<GateStatus>(() => {
-  const g = readiness.value?.gate;
-  if (!g) return 'ready';
-  const passed = typeof g.passed === 'boolean' ? g.passed : g.verdict === 'pass';
-  if (g.status === 'check_failed' || (g.summary?.failed_check_count ?? 0) > 0) return 'check_failed';
-  if (g.status === 'blocked') return 'blocked';
-  if (g.status === 'pending_verification') return 'pending_verification';
-  if (g.status === 'ready') return !passed ? 'blocked' : 'ready';
-  return passed ? 'ready' : 'blocked';
-});
-
-const readinessStatusLabel = computed(() => {
-  if (readinessGateEffectiveStatus.value === 'check_failed') return '检查失败';
-  if (readinessGateEffectiveStatus.value === 'blocked') return '阻塞';
-  if (readinessGateEffectiveStatus.value === 'pending_verification') return '待核实';
-  if (readinessSummary.value && !readinessSummary.value.has_eval_targets) return '暂无评估对象';
-  return '可推进';
-});
-
-const readinessStatusTagClass = computed(() => {
-  if (readinessGateEffectiveStatus.value === 'check_failed' || readinessGateEffectiveStatus.value === 'blocked') {
-    return 'dh-tag--stale';
-  }
-  if (readinessGateEffectiveStatus.value === 'pending_verification') return 'dh-tag--open';
-  if (readinessSummary.value && !readinessSummary.value.has_eval_targets) return '';
-  return 'dh-tag--clarified';
-});
 
 const matrixStatusFilters = computed(() => {
   const rows = traceabilityRows.value;
@@ -691,15 +571,21 @@ async function loadReadiness() {
 
 async function load() {
   if (!reqId.value) return;
+  const id = reqId.value;
+  loading.value = true;
   const [tRes, cRes, rRes] = await Promise.all([
-    devhubApi.listImplTasks(reqId.value).catch(() => ({ tasks: [], uncovered_change_points: [] })),
-    devhubApi.listChangeRequests(reqId.value).catch(() => ({ items: [] })),
-    devhubApi.getReadiness(reqId.value).catch(() => null),
+    devhubApi.listImplTasks(id).catch(() => null),
+    devhubApi.listChangeRequests(id).catch(() => null),
+    devhubApi.getReadiness(id).catch(() => null),
   ]);
-  tasks.value = tRes.tasks || [];
-  uncovered.value = tRes.uncovered_change_points || [];
-  changeRequests.value = cRes.items || [];
+  if (id !== reqId.value) return;
+  taskError.value = !tRes;
+  changesError.value = !cRes;
+  tasks.value = tRes?.tasks || [];
+  uncovered.value = tRes?.uncovered_change_points || [];
+  changeRequests.value = cRes?.items || [];
   readiness.value = rRes;
+  loading.value = false;
 }
 
 async function syncToWorkItems() {
@@ -765,6 +651,7 @@ async function runAIPlan() {
 
 async function saveTask() {
   if (!reqId.value || !newTask.title.trim()) return;
+  saving.value = true;
   try {
     const seq = tasks.value.length + 1;
     const id = newTask.id.trim() || `t_${String(seq).padStart(2, '0')}`;
@@ -792,11 +679,14 @@ async function saveTask() {
     await load();
   } catch (e: any) {
     app.notify(e?.message || '保存失败（请检查依赖是否成环）', 'danger');
+  } finally {
+    saving.value = false;
   }
 }
 
 async function submitCR() {
   if (!reqId.value || !crReason.value.trim()) return;
+  saving.value = true;
   try {
     await devhubApi.createChangeRequest(reqId.value, crReason.value.trim());
     crOpen.value = false;
@@ -805,50 +695,34 @@ async function submitCR() {
     await load();
   } catch (e: any) {
     app.notify(e?.message || '提交失败', 'danger');
+  } finally {
+    saving.value = false;
   }
 }
 
-async function acceptCR(id: string) {
+async function acceptCR() {
+  if (!approval.value || saving.value) return;
+  saving.value = true;
   try {
-    await devhubApi.acceptChangeRequest(id);
+    await devhubApi.acceptChangeRequest(approval.value.id);
+    approval.value = undefined;
     app.notify('已批准升版');
     await Promise.all([load(), app.refreshReqs()]);
   } catch (e: any) {
     app.notify(e?.message || '批准失败', 'danger');
+  } finally {
+    saving.value = false;
   }
 }
 
-watch(reqId, load);
+watch(reqId, () => { approval.value = undefined; readiness.value = null; void load(); });
 onMounted(load);
 </script>
 
+<style scoped src="./flow.css"></style>
 <style scoped>
-.readiness-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 9px 12px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--surface-1);
-  transition: all var(--motion);
-}
-.readiness-metric--link {
-  text-decoration: none;
-  cursor: pointer;
-}
-.readiness-metric--link:hover {
-  border-color: var(--rule-strong);
-  background: var(--surface-2);
-}
-.readiness-metric.is-danger {
-  background: var(--alert-danger-bg);
-  border-color: color-mix(in srgb, var(--dot-danger) 28%, var(--rule));
-}
-.readiness-metric.is-warn {
-  background: var(--alert-warn-bg);
-  border-color: color-mix(in srgb, var(--dot-open) 28%, var(--rule));
-}
+.matrix tr { height: var(--row-height); }
+.matrix :is(td, th) { padding-block: calc((var(--row-height) - 24px) / 2); font-size: 12px; }
 .matrix-row {
   border-bottom: 1px solid var(--rule);
   transition: background var(--motion);

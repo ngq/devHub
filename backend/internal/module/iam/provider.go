@@ -11,10 +11,12 @@ var ProviderSet = wire.NewSet(
 	NewButtonStore,
 	NewAPIStore,
 	NewPATStore,
+	NewPerspectiveStore,
 	NewTokenBlacklistStore,
 	NewAuthService,
 	NewUserService,
 	NewRoleService,
+	NewPerspectiveService,
 	NewAuthHandler,
 	NewUserHandler,
 	NewDepartmentHandler,
@@ -23,4 +25,5 @@ var ProviderSet = wire.NewSet(
 	NewButtonHandler,
 	NewAPIHandler,
 	NewPATHandler,
+	NewPerspectiveHandler,
 )

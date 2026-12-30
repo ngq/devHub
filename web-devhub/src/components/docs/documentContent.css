@@ -1,0 +1,43 @@
+.document-content {
+  position: relative;
+  container-type: inline-size;
+  min-width: 0;
+  max-width: 840px;
+  margin-inline: auto;
+}
+.document-content .tiptap {
+  font-size: 16px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+  color: var(--ink-body);
+}
+.document-content .tiptap :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 20px;
+  margin: 1.25em 0 .4em;
+  color: var(--ink);
+  font-weight: 650;
+  letter-spacing: -.015em;
+  line-height: 1.4;
+}
+.document-content .tiptap > :first-child { margin-top: 0; }
+.document-content .tiptap a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.document-content .tiptap mark { color: #1e293b; padding: 1px 0; border-radius: 2px; }
+.document-content .tiptap span[style*="color:"] mark { color: inherit; }
+.document-content .tiptap input[type="checkbox"] { accent-color: var(--accent); }
+.document-content .tiptap li[data-checked] > div { min-width: 0; }
+.document-content .tiptap li[data-checked] > div > p { margin: 0; }
+.document-content .tiptap li[data-checked="true"] > div > p { color: var(--ink-3); text-decoration: line-through; }
+.document-content .tiptap pre { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.document-content .tiptap pre code { white-space: inherit; }
+.document-content .tableWrapper { max-width: 100%; overflow-x: auto; }
+.document-content .tableWrapper > table { table-layout: fixed; }
+.document-content .tableWrapper > table > tbody > tr > :is(td, th) {
+  position: relative;
+  padding: 6px 10px;
+  border-color: var(--rule-strong);
+}
+.document-content .tableWrapper :is(td, th) > p { margin: 0; }
+.document-content [data-layout="column"] { min-width: 0; }
+@container (max-width: 520px) {
+  .document-content [data-layout="columns"] { grid-template-columns: 1fr !important; }
+}

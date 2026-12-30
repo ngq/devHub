@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" style="background: var(--surface-0)">
+  <div class="clarify-panel" style="background: var(--surface-0)">
     <!-- Top Summary & Baseline Bar -->
     <div
       class="shrink-0 px-5 py-3 flex flex-col gap-2.5"
@@ -96,6 +96,7 @@
           <button
             type="button"
             class="count-chip"
+            :aria-pressed="actionFilter === 'add'"
             :class="{ 'is-active': actionFilter === 'add' }"
             @click="actionFilter = 'add'"
           >
@@ -106,6 +107,7 @@
           <button
             type="button"
             class="count-chip"
+            :aria-pressed="actionFilter === 'revise'"
             :class="{ 'is-active': actionFilter === 'revise' }"
             @click="actionFilter = 'revise'"
           >
@@ -116,6 +118,7 @@
           <button
             type="button"
             class="count-chip"
+            :aria-pressed="actionFilter === 'dismiss'"
             :class="{ 'is-active': actionFilter === 'dismiss' }"
             @click="actionFilter = 'dismiss'"
           >
@@ -126,6 +129,7 @@
           <button
             type="button"
             class="count-chip"
+            :aria-pressed="actionFilter === 'review_needed'"
             :class="{ 'is-active': actionFilter === 'review_needed' }"
             @click="actionFilter = 'review_needed'"
           >
@@ -136,6 +140,7 @@
           <button
             type="button"
             class="count-chip"
+            :aria-pressed="actionFilter === 'keep'"
             :class="{ 'is-active': actionFilter === 'keep' }"
             @click="actionFilter = 'keep'"
           >
@@ -250,13 +255,12 @@
         class="shrink-0 px-5 py-2 flex items-center justify-between flex-wrap gap-2"
         style="background: var(--surface-0); border-bottom: 1px solid var(--rule)"
       >
-        <div class="flex items-center flex-wrap gap-1" role="tablist" aria-label="差异动作筛选">
+        <div class="flex items-center flex-wrap gap-1" role="group" aria-label="差异动作筛选">
           <button
             v-for="tab in actionTabs"
             :key="tab.key"
             type="button"
-            role="tab"
-            :aria-selected="actionFilter === tab.key"
+            :aria-pressed="actionFilter === tab.key"
             class="filter-tab"
             :class="{ 'is-active': actionFilter === tab.key }"
             @click="actionFilter = tab.key"
@@ -333,7 +337,7 @@
         >
           <!-- Desktop 3-Column Header -->
           <div
-            class="hidden lg:grid lg:grid-cols-[minmax(220px,1fr)_minmax(340px,1.55fr)_minmax(195px,0.72fr)] px-4 py-2.5 text-[11.5px] font-semibold uppercase tracking-wide"
+            class="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.55fr)_minmax(0,0.85fr)] px-4 py-2.5 text-[11.5px] font-semibold uppercase tracking-wide"
             style="background: var(--surface-1); border-bottom: 1px solid var(--rule); color: var(--ink-3)"
           >
             <div>原有记录</div>
@@ -345,7 +349,7 @@
           <div
             v-for="cand in filteredCandidates"
             :key="cand.id"
-            class="diff-row grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_minmax(340px,1.55fr)_minmax(195px,0.72fr)] gap-4 px-4 py-3.5"
+            class="diff-row grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.55fr)_minmax(0,0.85fr)] gap-4 px-4 py-3.5"
             :class="{
               'is-selected': selectedIdSet.has(cand.id),
               'is-muted': cand.action === 'keep' || cand.merge_status === 'merged' || cand.merge_status === 'skipped',
@@ -353,7 +357,7 @@
           >
             <!-- Column 1: 原有记录 -->
             <div class="min-w-0 flex flex-col gap-1.5">
-              <div class="lg:hidden text-[10.5px] font-semibold uppercase" style="color: var(--ink-4)">
+              <div class="lg:hidden text-[10.5px] font-semibold uppercase" style="color: var(--ink-3)">
                 原有记录
               </div>
               <div class="flex items-center flex-wrap gap-1.5">
@@ -368,7 +372,7 @@
                 <span
                   v-if="cand.expect_rev > 0"
                   class="mono text-[10.5px]"
-                  style="color: var(--ink-4)"
+                  style="color: var(--ink-3)"
                 >
                   rev {{ cand.expect_rev }}
                 </span>
@@ -377,7 +381,7 @@
               <div
                 v-if="cand.action === 'add' || !hasContent(cand.before_snapshot)"
                 class="text-[12px] italic px-2.5 py-2 rounded-[var(--radius-sm)]"
-                style="background: var(--surface-1); color: var(--ink-4); border: 1px dashed var(--rule)"
+                style="background: var(--surface-1); color: var(--ink-3); border: 1px dashed var(--rule)"
               >
                 暂无记录
               </div>
@@ -401,7 +405,7 @@
 
             <!-- Column 2: 依据与差异 -->
             <div class="min-w-0 flex flex-col gap-2">
-              <div class="lg:hidden text-[10.5px] font-semibold uppercase" style="color: var(--ink-4)">
+              <div class="lg:hidden text-[10.5px] font-semibold uppercase" style="color: var(--ink-3)">
                 依据与差异
               </div>
               <div class="text-[13.5px] font-semibold leading-snug" style="color: var(--ink)">
@@ -429,12 +433,13 @@
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[11px] font-semibold" style="color: var(--ink-3)">
-                    {{ cand.action === 'dismiss' ? '撤回变更内容' : '目标内容预览' }}
+                    {{ cand.action === 'dismiss' ? '− 撤回内容' : cand.action === 'add' ? '＋ 新增内容' : '目标内容预览' }}
                   </span>
                   <button
                     type="button"
                     class="text-[11px] border-0 bg-transparent cursor-pointer p-0 underline"
                     style="color: var(--ink-3)"
+                    :aria-expanded="expandedRawIds.has(cand.id)"
                     @click="toggleRawJson(cand.id)"
                   >
                     {{ expandedRawIds.has(cand.id) ? '收起 JSON' : '查看原始字段' }}
@@ -505,7 +510,7 @@
 
             <!-- Column 3: 处理结果 -->
             <div class="min-w-0 flex flex-col gap-2 lg:items-end">
-              <div class="lg:hidden text-[10.5px] font-semibold uppercase" style="color: var(--ink-4)">
+              <div class="lg:hidden text-[10.5px] font-semibold uppercase" style="color: var(--ink-3)">
                 处理结果
               </div>
               <div class="flex items-center flex-wrap gap-2 lg:justify-end">
@@ -516,6 +521,7 @@
                 >
                   <input
                     type="checkbox"
+                    :aria-label="'选择合并：' + cand.title"
                     :checked="selectedIdSet.has(cand.id)"
                     :disabled="!isSelectable(cand)"
                     @change="toggleSelect(cand.id)"
@@ -546,10 +552,10 @@
       <!-- Sticky Bottom Merge Bar -->
       <div
         class="shrink-0 px-5 py-3 flex items-center justify-between flex-wrap gap-3"
-        style="background: var(--surface-0); border-top: 1px solid var(--rule); box-shadow: 0 -4px 16px -8px rgba(0, 0, 0, 0.12)"
+        style="background: var(--surface-0); border-top: 1px solid var(--rule)"
       >
         <div class="flex items-center flex-wrap gap-2.5 text-[12.5px]">
-          <span style="color: var(--ink-2)">
+          <span role="status" style="color: var(--ink-2)">
             已选 <strong class="mono text-[13.5px]" style="color: var(--ink)">{{ selectedCandidates.length }}</strong> 项
           </span>
           <span class="mono text-[12px]" style="color: var(--ink-3)">
@@ -699,7 +705,7 @@
                 {{ item.message }}
               </div>
             </div>
-            <span v-if="item.target_id" class="mono text-[11px] shrink-0" style="color: var(--ink-4)">
+            <span v-if="item.target_id" class="mono text-[11px] shrink-0" style="color: var(--ink-3)">
               {{ item.target_id.slice(0, 8) }}
             </span>
           </div>
@@ -1391,7 +1397,8 @@ onMounted(() => {
   color: var(--ink-2);
   font-size: 11.5px;
   cursor: pointer;
-  transition: all var(--motion);
+  min-height: var(--nav-height);
+  transition: background var(--motion), border-color var(--motion), color var(--motion);
 }
 .count-chip:hover {
   border-color: var(--rule-strong);
@@ -1422,7 +1429,8 @@ onMounted(() => {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: all var(--motion);
+  min-height: var(--nav-height);
+  transition: background var(--motion), border-color var(--motion), color var(--motion);
 }
 .filter-tab:hover {
   background: var(--surface-1);
@@ -1446,7 +1454,8 @@ onMounted(() => {
 .diff-row.is-selected {
   background: var(--accent-soft);
 }
-.diff-row.is-muted {
-  opacity: 0.78;
+.diff-row.is-muted { color: var(--ink-2); }
+@media (pointer: coarse) {
+  .filter-tab, .count-chip, .diff-row label { min-height: 44px; }
 }
 </style>

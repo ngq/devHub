@@ -79,6 +79,38 @@ func (s *Store) DB(ctx context.Context) *gorm.DB {
 	return s.data.DB(ctx)
 }
 
+// EnsureTestWritable applies equally to transferred drafts, reviews, test
+// reports and signatures. A change request must reopen an accepted baseline.
+func EnsureTestWritable(req *model.Req) error {
+	if req.Status == "accepted" {
+		return errors.Conflict("需求已验收，请先通过变更请求重开需求")
+	}
+	return nil
+}
+
+func testArtifact(kind string) bool {
+	return kind == "test_case" || kind == "test_report" || kind == "acceptance"
+}
+
+// Serialize mutations with the final signature. Updating (not just locking)
+// the parent also invalidates older REPEATABLE READ snapshots, including for
+// a newly inserted case which a signature could not have row-locked.
+func guardTestArtifact(tx *gorm.DB, a *model.Artifact) error {
+	if !testArtifact(a.Kind) {
+		return nil
+	}
+	var req model.Req
+	result := tx.Raw(`UPDATE dh_req SET updated_at = ? WHERE id = ? AND archived_at IS NULL RETURNING status`,
+		time.Now().UTC(), a.ReqID).Scan(&req)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.NotFound("需求不存在或已归档")
+	}
+	return EnsureTestWritable(&req)
+}
+
 func (s *Store) CreateArtifact(ctx context.Context, a *model.Artifact) (*model.Artifact, error) {
 	if a.ID == "" {
 		a.ID = newID("art")
@@ -92,8 +124,22 @@ func (s *Store) CreateArtifact(ctx context.Context, a *model.Artifact) (*model.A
 	}
 	a.CreatedAt = now
 	a.UpdatedAt = now
-	if err := s.data.DB(ctx).Create(a).Error; err != nil {
-		return nil, errors.InternalError(fmt.Sprintf("创建产物失败: %v", err))
+	create := func(tx *gorm.DB) error {
+		if err := guardTestArtifact(tx, a); err != nil {
+			return err
+		}
+		if err := tx.Create(a).Error; err != nil {
+			return errors.InternalError(fmt.Sprintf("创建产物失败: %v", err))
+		}
+		return nil
+	}
+	db := s.data.DB(ctx)
+	if testArtifact(a.Kind) {
+		if err := db.Transaction(create); err != nil {
+			return nil, err
+		}
+	} else if err := create(db); err != nil {
+		return nil, err
 	}
 	return a, nil
 }
@@ -144,7 +190,7 @@ func (s *Store) ListBlocks(ctx context.Context, artifactID string, anchors []str
 
 // ApplyBlocksTx 原子执行全量校验（origin 保护 + 乐观锁）并落库，自动重算产物 content_hash 与写审计日志。
 func (s *Store) ApplyBlocksTx(ctx context.Context, art *model.Artifact, patches []BlockPatch, actorID, actorRole, actorKind string) ([]model.Block, string, error) {
-	isAI := strings.EqualFold(actorKind, "ai")
+	isAI := strings.EqualFold(actorKind, "ai") || strings.EqualFold(actorRole, "ai")
 	isAdmin := strings.EqualFold(actorRole, "admin") ||
 		strings.EqualFold(actorRole, "super_admin") ||
 		strings.EqualFold(actorRole, "super-admin")
@@ -153,6 +199,9 @@ func (s *Store) ApplyBlocksTx(ctx context.Context, art *model.Artifact, patches 
 	var newArtHash string
 
 	err := s.data.DB(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := guardTestArtifact(tx, art); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		for _, p := range patches {
 			anchor := strings.TrimSpace(p.Anchor)

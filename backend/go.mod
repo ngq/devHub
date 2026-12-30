@@ -9,6 +9,7 @@ module github.com/ngq/admin-platform
 go 1.26.0
 
 require (
+	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
 	github.com/casbin/casbin/v2 v2.135.0
 	github.com/casbin/gorm-adapter/v3 v3.25.0
 	github.com/gin-gonic/gin v1.12.0
@@ -18,7 +19,9 @@ require (
 	github.com/google/wire v0.7.0
 	github.com/mojocn/base64Captcha v1.3.8
 	github.com/ngq/gorp v0.3.2
+	github.com/reearth/ygo v1.67.0
 	github.com/subosito/gotenv v1.6.0
+	github.com/yuin/goldmark v1.8.8
 	golang.org/x/crypto v0.58.0
 	golang.org/x/text v0.43.0
 	gopkg.in/yaml.v3 v3.0.1
@@ -105,6 +108,7 @@ require (
 	golang.org/x/net v0.61.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/time v0.12.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect

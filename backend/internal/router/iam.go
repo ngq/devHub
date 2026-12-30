@@ -7,14 +7,15 @@ import (
 
 // IAMRoutes IAM 业务域路由注册器（认证、用户、部门、角色、菜单、按钮、API）。
 type IAMRoutes struct {
-	authH   *iam.AuthHandler
-	userH   *iam.UserHandler
-	deptH   *iam.DepartmentHandler
-	roleH   *iam.RoleHandler
-	menuH   *iam.MenuHandler
-	buttonH *iam.ButtonHandler
-	apiH    *iam.APIHandler
-	patH    *iam.PATHandler
+	authH        *iam.AuthHandler
+	userH        *iam.UserHandler
+	deptH        *iam.DepartmentHandler
+	roleH        *iam.RoleHandler
+	menuH        *iam.MenuHandler
+	buttonH      *iam.ButtonHandler
+	apiH         *iam.APIHandler
+	patH         *iam.PATHandler
+	perspectiveH *iam.PerspectiveHandler
 }
 
 func NewIAMRoutes(
@@ -26,16 +27,18 @@ func NewIAMRoutes(
 	buttonH *iam.ButtonHandler,
 	apiH *iam.APIHandler,
 	patH *iam.PATHandler,
+	perspectiveH *iam.PerspectiveHandler,
 ) *IAMRoutes {
 	return &IAMRoutes{
-		authH:   authH,
-		userH:   userH,
-		deptH:   deptH,
-		roleH:   roleH,
-		menuH:   menuH,
-		buttonH: buttonH,
-		apiH:    apiH,
-		patH:    patH,
+		authH:        authH,
+		userH:        userH,
+		deptH:        deptH,
+		roleH:        roleH,
+		menuH:        menuH,
+		buttonH:      buttonH,
+		apiH:         apiH,
+		patH:         patH,
+		perspectiveH: perspectiveH,
 	}
 }
 
@@ -57,6 +60,8 @@ func (r *IAMRoutes) RegisterAdminAuth(adminAuth gorp.Router) {
 	adminAuth.POST("/auth/password", r.authH.ChangePassword)
 	adminAuth.GET("/auth/codes", r.authH.GetAccessCodes)
 	adminAuth.GET("/menu/all", r.menuH.GetAll)
+	adminAuth.GET("/devhub/me/perspective", r.perspectiveH.GetMine)
+	adminAuth.POST("/devhub/me/perspective", r.perspectiveH.SaveMine)
 	if r.patH != nil {
 		adminAuth.GET("/devhub/tokens", r.patH.ListMine)
 		adminAuth.POST("/devhub/tokens", r.patH.Create)

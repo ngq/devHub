@@ -5,6 +5,7 @@ import (
 	"github.com/ngq/admin-platform/internal/module/artifact"
 	"github.com/ngq/admin-platform/internal/module/audit"
 	"github.com/ngq/admin-platform/internal/module/clarify"
+	"github.com/ngq/admin-platform/internal/module/document"
 	"github.com/ngq/admin-platform/internal/module/iam"
 	"github.com/ngq/admin-platform/internal/module/mcpserver"
 	"github.com/ngq/admin-platform/internal/module/setup"
@@ -20,6 +21,8 @@ var ProviderSet = wire.NewSet(
 	setup.ProviderSet,
 	workspace.ProviderSet,
 	clarify.ProviderSet,
+	document.NewHandler,
+	NewDocumentRoutes,
 	artifact.ProviderSet,
 	mcpserver.ProviderSet,
 	NewIAMRoutes,

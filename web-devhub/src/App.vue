@@ -3,10 +3,33 @@
     <router-view />
   </div>
 
-  <div v-else class="h-dvh w-screen overflow-hidden flex" style="background: var(--canvas); color: var(--ink)">
-    <AppSidebar @open-gate="gateOpen = true" />
-
-    <main class="flex-1 min-w-0 h-dvh overflow-y-auto flex flex-col">
+  <div v-else class="h-dvh overflow-hidden flex flex-col md:flex-row">
+    <template v-if="route.name !== 'documents'">
+      <AppSidebar v-if="desktop" @open-gate="gateOpen = true" />
+      <header v-else class="mobile-rail">
+        <DialogRoot v-model:open="drawer">
+          <DialogTrigger class="dh-btn dh-btn--ghost" aria-label="展开导航"><Menu :size="19" /></DialogTrigger>
+          <DialogPortal>
+            <DialogOverlay class="dh-overlay fixed inset-0 z-50 bg-black/40" />
+            <DialogContent class="mobile-menu" :aria-describedby="undefined">
+              <DialogTitle class="sr-only">导航菜单</DialogTitle>
+              <AppSidebar
+                mobile
+                @close="drawer = false"
+                @open-gate="
+                  drawer = false;
+                  gateOpen = true;
+                "
+              />
+            </DialogContent>
+          </DialogPortal>
+        </DialogRoot>
+        <router-link to="/" class="text-[15px] font-semibold tracking-tight">DevHub</router-link>
+        <span class="text-[var(--ink-3)] truncate text-[13px] ml-2">{{ activeReq?.title || currentSpace }}</span>
+        <AppearanceButton class="ml-auto" />
+      </header>
+    </template>
+    <main class="flex-1 min-w-0 min-h-0 overflow-y-auto flex flex-col">
       <router-view />
     </main>
 
@@ -21,15 +44,25 @@
             style="border-radius: var(--radius-sm)"
             :style="{
               borderColor: idx === currentStageIdx ? 'var(--accent)' : 'var(--rule)',
-              background: idx === currentStageIdx ? 'var(--accent)' : idx < currentStageIdx ? 'var(--alert-ok-bg)' : 'var(--surface-1)',
-              color: idx === currentStageIdx ? 'var(--accent-fg)' : idx < currentStageIdx ? 'var(--dot-ok)' : 'var(--ink-3)',
+              background:
+                idx === currentStageIdx
+                  ? 'var(--accent)'
+                  : idx < currentStageIdx
+                    ? 'var(--alert-ok-bg)'
+                    : 'var(--surface-1)',
+              color:
+                idx === currentStageIdx
+                  ? 'var(--accent-fg)'
+                  : idx < currentStageIdx
+                    ? 'var(--dot-ok)'
+                    : 'var(--ink-3)',
             }"
           >
             {{ s.label }}
           </div>
         </div>
 
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between flex-wrap gap-3">
           <span class="text-[13px]" style="color: var(--ink-2)">
             目标下一阶段：<strong>{{ nextStage ? nextStage.label : '已达最终阶段' }}</strong>
           </span>
@@ -41,7 +74,7 @@
               v-if="nextStage"
               type="button"
               class="dh-btn dh-btn--primary dh-btn--sm"
-              :disabled="advancing"
+              :disabled="advancing || checking"
               @click="advance"
             >
               {{ advancing ? '推进中…' : `确认推进至 ${nextStage.label}` }}
@@ -55,7 +88,8 @@
 
     <div
       v-if="app.toast"
-      class="fixed right-5 bottom-5 z-[120] px-4 py-2.5 text-[13px] flex items-center gap-2"
+      :role="app.toastTone === 'danger' ? 'alert' : 'status'"
+      class="fixed right-4 bottom-5 z-[120] max-w-[calc(100vw-32px)] wrap-anywhere px-4 py-2.5 text-[13px] flex items-center gap-2"
       style="
         background: var(--surface-0);
         border: 1px solid var(--rule-strong);
@@ -67,24 +101,45 @@
         borderLeftColor: app.toastTone === 'danger' ? 'var(--dot-danger)' : 'var(--dot-ok)',
       }"
     >
+      <CircleAlert v-if="app.toastTone === 'danger'" class="shrink-0 text-[var(--dot-danger)]" :size="16" />
+      <CircleCheck v-else class="shrink-0 text-[var(--dot-ok)]" :size="16" />
       {{ app.toast }}
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { DialogRoot, DialogContent, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from 'reka-ui';
+import { CircleAlert, CircleCheck, Menu } from 'lucide-vue-next';
+import AppearanceButton from '@/components/AppearanceButton.vue';
 import { useRoute } from 'vue-router';
 import AppSidebar from '@/components/AppSidebar.vue';
 import GateResultAlert from '@/components/GateResultAlert.vue';
 import UiDialog from '@/components/ui/UiDialog.vue';
 import { devhubApi, STAGES, type GateResult } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
-import { getToken } from '@/api/client';
+import { getToken, onAccountChange } from '@/api/client';
 
 const route = useRoute();
 const app = useAppStore();
 const showShell = computed(() => !route.meta.public);
+const currentSpace = computed(() => app.workspaces.find((w) => w.id === app.activeWorkspaceId)?.name);
+const drawer = ref(false);
+const screen = window.matchMedia('(min-width: 768px)');
+const desktop = ref(screen.matches);
+function screenChanged() {
+  desktop.value = screen.matches;
+  drawer.value = false;
+}
+screen.addEventListener('change', screenChanged);
+onBeforeUnmount(() => screen.removeEventListener('change', screenChanged));
+watch(
+  () => route.fullPath,
+  () => {
+    drawer.value = false;
+  },
+);
 
 const activeReqId = computed(() => (route.params.reqId ? String(route.params.reqId) : ''));
 const activeReq = computed(() => (activeReqId.value ? app.getReqById(activeReqId.value) : undefined));
@@ -141,8 +196,10 @@ watch(gateOpen, (open) => {
 });
 
 onMounted(() => {
-  if (getToken()) app.bootstrap();
+  window.addEventListener('storage', onAccountChange);
+  if (getToken() && !app.user && !app.loadingContext) app.bootstrap();
 });
+onBeforeUnmount(() => window.removeEventListener('storage', onAccountChange));
 
 watch(
   () => route.path,
@@ -153,3 +210,29 @@ watch(
   },
 );
 </script>
+<style scoped>
+.mobile-rail {
+  height: 48px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  background: var(--surface-0);
+  border-bottom: 1px solid var(--rule);
+}
+.mobile-menu {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 51;
+  max-width: calc(100vw - 36px);
+  box-shadow: var(--shadow-modal);
+  animation: slide-in 0.2s ease-out;
+}
+@keyframes slide-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+</style>

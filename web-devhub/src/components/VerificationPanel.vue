@@ -1,12 +1,12 @@
 <template>
-  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" style="background: var(--surface-0)">
+  <div class="clarify-panel" style="background: var(--surface-0)">
     <!-- Filter & Action Toolbar -->
     <div
       class="shrink-0 px-5 py-2.5 flex items-center justify-between flex-wrap gap-2"
       style="background: var(--surface-1); border-bottom: 1px solid var(--rule)"
     >
       <div class="flex items-center flex-wrap gap-2">
-        <select v-model="statusFilter" class="dh-select h-8 py-0 px-2 text-[12px] w-auto min-w-[116px]">
+        <select v-model="statusFilter" aria-label="核实状态" class="dh-select w-auto">
           <option value="">全部状态</option>
           <option value="open">待核实</option>
           <option value="verified">已核实</option>
@@ -15,18 +15,19 @@
           <option value="stale">已过期</option>
         </select>
 
-        <select v-model="roleFilter" class="dh-select h-8 py-0 px-2 text-[12px] w-auto min-w-[110px]">
+        <select v-model="roleFilter" aria-label="负责角色" class="dh-select w-auto">
           <option value="">全部负责角色</option>
           <option v-for="r in roleOptions" :key="r" :value="r">{{ roleLabel(r) }}</option>
         </select>
 
-        <select v-model="stageFilter" class="dh-select h-8 py-0 px-2 text-[12px] w-auto min-w-[126px]">
+        <select v-model="stageFilter" aria-label="截止阶段" class="dh-select w-auto">
           <option value="">全部截止阶段</option>
           <option v-for="s in stageOptions" :key="s.key" :value="s.key">{{ s.label }}</option>
         </select>
 
         <input
           v-model="keyword"
+            aria-label="搜索编号、核实项或佐证"
           class="dh-input h-8 text-[12px] w-[190px]"
           type="search"
           placeholder="搜索编号、核实项或佐证…"
@@ -79,7 +80,7 @@
         <div
           v-for="item in filteredItems"
           :key="item.id"
-          class="dh-card p-4 flex flex-col gap-2.5"
+          class="dh-card flex flex-col gap-2.5"
           :style="itemBorderStyle(item.status)"
         >
           <!-- Top Meta Row -->
@@ -96,7 +97,7 @@
               </span>
             </div>
 
-            <div class="flex items-center flex-wrap gap-1.5 shrink-0">
+            <div class="flex items-center flex-wrap gap-1.5">
               <button
                 v-if="item.linked_entry_id"
                 type="button"
@@ -174,14 +175,14 @@
     <!-- Create Verification Dialog -->
     <UiDialog :open="createOpen" title="新建待核实项" @update:open="createOpen = $event">
       <form class="flex flex-col gap-3" @submit.prevent="submitCreate">
-        <div class="grid grid-cols-3 gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">编号（选填）</label>
-            <input v-model="createForm.code" class="dh-input mono" placeholder="V1" />
+            <label for="verify-code" class="text-[12px] font-medium" style="color: var(--ink-2)">编号（选填）</label>
+<input id="verify-code" v-model="createForm.code" class="dh-input mono" placeholder="V1" />
           </div>
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">负责角色</label>
-            <select v-model="createForm.owner_role" class="dh-select">
+            <label for="verify-role" class="text-[12px] font-medium" style="color: var(--ink-2)">负责角色</label>
+<select id="verify-role" v-model="createForm.owner_role" class="dh-select">
               <option value="be">后端 (be)</option>
               <option value="fe">前端 (fe)</option>
               <option value="qa">测试 (qa)</option>
@@ -192,16 +193,16 @@
             </select>
           </div>
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">截止阶段</label>
-            <select v-model="createForm.due_stage" class="dh-select">
+            <label for="verify-due" class="text-[12px] font-medium" style="color: var(--ink-2)">截止阶段</label>
+<select id="verify-due" v-model="createForm.due_stage" class="dh-select">
               <option v-for="s in STAGES" :key="s.key" :value="s.key">{{ s.label }}</option>
             </select>
           </div>
         </div>
 
         <div v-if="changePoints.length" class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">关联变更点（选填）</label>
-          <select v-model="createForm.cp_id" class="dh-select">
+          <label for="verify-change" class="text-[12px] font-medium" style="color: var(--ink-2)">关联变更点（选填）</label>
+<select id="verify-change" v-model="createForm.cp_id" class="dh-select">
             <option value="">不关联特定变更点</option>
             <option v-for="cp in changePoints" :key="cp.id" :value="cp.id">
               {{ cp.code }} · {{ cp.req_text }}
@@ -213,6 +214,7 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">待核实事实 *</label>
           <textarea
             v-model="createForm.fact_needed"
+            aria-label="待核实事实"
             class="dh-textarea"
             rows="3"
             placeholder="明确描述需核实的代码逻辑、接口契约、历史数据或环境约束…"
@@ -223,6 +225,7 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">所需佐证材料（选填）</label>
           <input
             v-model="createForm.required_material"
+            aria-label="所需佐证材料（选填）"
             class="dh-input"
             placeholder="如：线上表结构 DDL、第三方接口文档、压测报告"
           />
@@ -232,6 +235,7 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">影响说明（选填）</label>
           <input
             v-model="createForm.impact"
+            aria-label="影响说明（选填）"
             class="dh-input"
             placeholder="若核实结果与预期不符，将影响哪些设计或工期"
           />
@@ -262,8 +266,8 @@
         </div>
 
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">核实状态</label>
-          <select v-model="resolveForm.status" class="dh-select">
+          <label for="verify-status" class="text-[12px] font-medium" style="color: var(--ink-2)">核实状态</label>
+<select id="verify-status" v-model="resolveForm.status" class="dh-select">
             <option value="verified">已核实 (verified)</option>
             <option value="not_applicable">不适用 (not_applicable)</option>
             <option value="stale">已过期需重核 (stale)</option>
@@ -277,6 +281,7 @@
           </label>
           <textarea
             v-model="resolveForm.result"
+            aria-label="核实结论"
             class="dh-textarea"
             rows="3"
             placeholder="写明实际查证的事实结论，供设计与实施阶段引用…"
@@ -287,6 +292,7 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">佐证依据（代码路径 / SQL / 文档链接）</label>
           <input
             v-model="resolveForm.evidence"
+            aria-label="佐证依据（代码路径、SQL 或文档链接）"
             class="dh-input mono"
             placeholder="如：backend/internal/service/order.go:142 或日志链接"
           />
@@ -313,11 +319,12 @@
           升级为一条业务澄清条目并自动关联，创建后将立即跳转到该澄清条目。
         </p>
 
-        <div class="grid grid-cols-2 gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div class="flex flex-col gap-1">
             <label class="text-[12px] font-medium" style="color: var(--ink-2)">模块分组</label>
             <input
               v-model="escalateForm.group_key"
+            aria-label="模块分组"
               class="dh-input"
               list="escalate-group-options"
               placeholder="如：订单 / 权限 / general"
@@ -327,8 +334,8 @@
             </datalist>
           </div>
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">严重度</label>
-            <select v-model="escalateForm.severity" class="dh-select">
+            <label for="escalate-severity" class="text-[12px] font-medium" style="color: var(--ink-2)">严重度</label>
+<select id="escalate-severity" v-model="escalateForm.severity" class="dh-select">
               <option value="blocking">阻塞 (blocking)</option>
               <option value="high">高 (high)</option>
               <option value="medium">中 (medium)</option>
@@ -338,13 +345,13 @@
         </div>
 
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">澄清问题标题 *</label>
-          <input v-model="escalateForm.title" class="dh-input" placeholder="用业务语言概括需产品拍板的问题" />
+          <label for="escalate-title" class="text-[12px] font-medium" style="color: var(--ink-2)">澄清问题标题 *</label>
+<input id="escalate-title" v-model="escalateForm.title" class="dh-input" placeholder="用业务语言概括需产品拍板的问题" />
         </div>
 
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">详细上下文（Markdown）</label>
-          <textarea v-model="escalateForm.body_md" class="dh-textarea" rows="5" />
+          <label for="escalate-body" class="text-[12px] font-medium" style="color: var(--ink-2)">详细上下文（Markdown）</label>
+<textarea id="escalate-body" v-model="escalateForm.body_md" class="dh-textarea" rows="5" />
         </div>
 
         <div class="flex justify-end gap-2 mt-1">

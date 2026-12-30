@@ -1,131 +1,77 @@
 <template>
-  <div class="dh-alert flex flex-col gap-2" :class="alertToneClass">
-    <div class="flex items-center justify-between flex-wrap gap-2">
-      <div class="flex items-center gap-2 font-semibold">
-        <AlertOctagon v-if="effectiveStatus === 'check_failed'" :size="15" style="color: var(--dot-danger)" />
-        <XCircle v-else-if="effectiveStatus === 'blocked'" :size="15" style="color: var(--dot-danger)" />
-        <AlertTriangle v-else-if="effectiveStatus === 'pending_verification'" :size="15" style="color: var(--dot-open)" />
-        <CheckCircle2 v-else :size="15" style="color: var(--dot-ok)" />
-        <span>
-          判定结果（{{ gate.stage }}）：{{ statusHeading }}
-        </span>
+  <section class="dh-alert gate" :class="result.tone" aria-label="阶段门禁">
+    <div class="gate-heading" role="status">
+      <component :is="result.icon" :size="16" aria-hidden="true" />
+      <strong>{{ result.label }}</strong>
+      <span v-if="gate.missing?.length" class="mono">待处理 {{ gate.missing.length }} 项</span>
+    </div>
+    <div v-if="stage" class="mono">检查阶段 · {{ stage }}</div>
+    <div v-if="gate.missing?.length" class="issues">
+      <ul aria-label="门禁待处理项" tabindex="0">
+        <li v-for="(issue, i) in gate.missing" :key="i">
+          <strong>{{ issue.desc || issue.detail || issue.type || issue.code }}</strong>
+          <span v-if="issue.count != null">（{{ issue.count }}）</span>
+          <p v-if="issue.desc && issue.detail && issue.desc !== issue.detail">{{ issue.detail }}</p>
+          <div v-if="issue.target || issue.code || issue.type" class="mono">{{ issue.target }} {{ issue.code || issue.type }}</div>
+        </li>
+      </ul>
+    </div>
+    <p v-if="gate.status === 'check_failed'">请排查检查失败的原因，重新检查后再推进。</p>
+    <p v-else-if="gate.status === 'pending_verification'">请在澄清工作台核实事实并检查来源。</p>
+    <details v-if="gate.warnings?.length">
+      <summary>提醒 · {{ gate.warnings.length }}</summary>
+      <ul aria-label="门禁提醒" tabindex="0">
+        <li v-for="(issue, i) in gate.warnings" :key="i">
+          {{ issue.desc || issue.detail }}<span v-if="issue.count != null">（{{ issue.count }}）</span>
+          <div class="mono">{{ issue.target }} {{ issue.code || issue.type }}</div>
+        </li>
+      </ul>
+    </details>
+    <details v-if="gate.summary">
+      <summary>检查统计</summary>
+      <span v-if="!gate.summary.has_eval_targets">暂无评估对象</span>
+      <div v-else class="counts">
+        <span>可推进 {{ gate.summary.ready_count }}</span>
+        <span>阻塞 {{ gate.summary.blocked_count }}</span>
+        <span>待核实 {{ gate.summary.pending_verify_count }}</span>
+        <span>未检查来源 {{ gate.summary.unchecked_source_count }}</span>
+        <span>检查失败 {{ gate.summary.failed_check_count }}</span>
       </div>
-
-      <span class="dh-tag mono text-[11px]" :class="statusTagClass">
-        <span class="dh-tag__dot" />{{ statusBadgeLabel }}
-      </span>
-    </div>
-
-    <p v-if="effectiveStatus === 'check_failed'" class="m-0 text-[12.5px]" style="color: var(--dot-danger)">
-      门禁检查执行失败，不可视为通过。请排查下方失败项并重新检查后再推进。
-    </p>
-    <p v-else-if="effectiveStatus === 'pending_verification'" class="m-0 text-[12.5px]" style="color: var(--dot-open)">
-      当前阶段存在待核实项或未检查来源，请先在澄清工作台完成事实核实。
-    </p>
-
-    <!-- Gate Summary Breakdown -->
-    <div
-      v-if="gate.summary"
-      class="flex items-center flex-wrap gap-1.5 pt-1 text-[11.5px]"
-    >
-      <template v-if="!gate.summary.has_eval_targets">
-        <span class="dh-tag">暂无评估对象</span>
-      </template>
-      <template v-else>
-        <span class="dh-tag dh-tag--clarified">可推进 {{ gate.summary.ready_count }}</span>
-        <span class="dh-tag" :class="gate.summary.blocked_count > 0 ? 'dh-tag--blocking' : ''">
-          阻塞 {{ gate.summary.blocked_count }}
-        </span>
-        <span class="dh-tag" :class="gate.summary.pending_verify_count > 0 ? 'dh-tag--open' : ''">
-          待核实 {{ gate.summary.pending_verify_count }}
-        </span>
-        <span class="dh-tag" :class="gate.summary.unchecked_source_count > 0 ? 'dh-tag--open' : ''">
-          未检查来源 {{ gate.summary.unchecked_source_count }}
-        </span>
-        <span class="dh-tag" :class="gate.summary.failed_check_count > 0 ? 'dh-tag--blocking' : ''">
-          检查失败 {{ gate.summary.failed_check_count }}
-        </span>
-      </template>
-    </div>
-
-    <ul v-if="gate.missing?.length" class="mt-0.5 mb-0 pl-5 text-[12.5px] flex flex-col gap-1">
-      <li v-for="(m, i) in gate.missing" :key="i">
-        <span class="mono font-semibold">[{{ m.type || m.code || 'issue' }}]</span>
-        <span v-if="m.target" class="mono opacity-75"> ({{ m.target }})</span>
-        {{ m.desc || m.detail }}
-        <span v-if="typeof m.count === 'number'" class="mono opacity-75">({{ m.count }})</span>
-      </li>
-    </ul>
-
-    <ul v-if="gate.warnings?.length" class="mt-0.5 mb-0 pl-5 text-[12.5px] opacity-85 flex flex-col gap-1">
-      <li v-for="(w, i) in gate.warnings" :key="i">
-        <span class="mono">[WARN {{ w.type || w.code || 'warn' }}]</span>
-        <span v-if="w.target" class="mono opacity-75"> ({{ w.target }})</span>
-        {{ w.desc || w.detail }}
-        <span v-if="typeof w.count === 'number'" class="mono opacity-75">({{ w.count }})</span>
-      </li>
-    </ul>
-  </div>
+    </details>
+    <details v-if="gate.gate_run_id">
+      <summary>检查记录</summary>
+      <span class="mono">{{ gate.gate_run_id }}</span>
+    </details>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { AlertOctagon, AlertTriangle, CheckCircle2, XCircle } from 'lucide-vue-next';
-import type { GateResult, GateStatus } from '@/api/devhub';
+import { AlertOctagon, AlertTriangle, CheckCircle2, CircleHelp, XCircle } from 'lucide-vue-next';
+import { STAGES, type GateResult } from '@/api/devhub';
 
-const props = defineProps<{
-  gate: GateResult;
-}>();
-
-const isGatePassed = computed(() => {
-  if (typeof props.gate.passed === 'boolean') return props.gate.passed;
-  return props.gate.verdict === 'pass';
-});
-
-const effectiveStatus = computed<GateStatus>(() => {
-  if (props.gate.status === 'check_failed' || (props.gate.summary?.failed_check_count ?? 0) > 0) {
-    return 'check_failed';
-  }
-  if (props.gate.status === 'blocked') return 'blocked';
-  if (props.gate.status === 'pending_verification') return 'pending_verification';
-  if (props.gate.status === 'ready') {
-    return !isGatePassed.value ? 'blocked' : 'ready';
-  }
-  return isGatePassed.value ? 'ready' : 'blocked';
-});
-
-const alertToneClass = computed(() => {
-  if (effectiveStatus.value === 'check_failed' || effectiveStatus.value === 'blocked') {
-    return 'dh-alert--danger';
-  }
-  if (effectiveStatus.value === 'pending_verification') {
-    return 'dh-alert--warn';
-  }
-  return 'dh-alert--ok';
-});
-
-const statusTagClass = computed(() => {
-  if (effectiveStatus.value === 'check_failed' || effectiveStatus.value === 'blocked') {
-    return 'dh-tag--stale';
-  }
-  if (effectiveStatus.value === 'pending_verification') {
-    return 'dh-tag--open';
-  }
-  return 'dh-tag--clarified';
-});
-
-const statusHeading = computed(() => {
-  if (effectiveStatus.value === 'check_failed') return '检查失败 ✗';
-  if (effectiveStatus.value === 'blocked') return '未通过（阻塞）✗';
-  if (effectiveStatus.value === 'pending_verification') return '待核实（警告）';
-  if (props.gate.summary && !props.gate.summary.has_eval_targets) return '通过（暂无评估对象）';
-  return '全部通过 ✓';
-});
-
-const statusBadgeLabel = computed(() => {
-  if (effectiveStatus.value === 'check_failed') return 'check_failed';
-  if (effectiveStatus.value === 'blocked') return 'blocked';
-  if (effectiveStatus.value === 'pending_verification') return 'pending_verification';
-  return 'ready';
+const props = defineProps<{ gate: GateResult }>();
+const stage = computed(() => STAGES.find(s => s.key === props.gate.stage)?.label || props.gate.stage);
+// Display server verdicts only. Counts and evidence are not a substitute for a verdict.
+const result = computed(() => {
+  const { status, passed, verdict } = props.gate;
+  if (status === 'check_failed') return { label: '门禁检查失败', icon: AlertOctagon, tone: 'dh-alert--danger' };
+  if (status === 'pending_verification') return { label: '门禁待核实', icon: AlertTriangle, tone: 'dh-alert--warn' };
+  if (status === 'blocked' || passed === false || verdict === 'fail') return { label: '门禁未通过', icon: XCircle, tone: 'dh-alert--danger' };
+  if (passed || verdict === 'pass') return { label: '门禁通过', icon: CheckCircle2, tone: 'dh-alert--ok' };
+  return { label: status === 'ready' ? '已就绪' : '暂无门禁结论', icon: CircleHelp, tone: '' };
 });
 </script>
+
+<style scoped>
+.gate { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; color: var(--ink-body); overflow-wrap: anywhere; }
+.gate-heading, .counts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.gate-heading { color: var(--ink); font-size: 14px; gap: 8px; }
+.gate-heading span { margin-left: auto; }
+.counts, .mono { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.gate ul { margin: 0; padding: 0; list-style: none; max-height: min(23dvh, 220px); overflow: auto; }
+.gate li + li { border-top: 1px solid var(--rule-strong); padding-top: 8px; margin-top: 8px; }
+.gate summary { cursor: pointer; min-height: var(--control-height); line-height: var(--control-height); }
+.gate details { min-width: 0; }
+@media (pointer: coarse) { .gate summary { min-height: 44px; line-height: 44px; } }
+</style>

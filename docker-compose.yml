@@ -16,11 +16,13 @@ services:
       SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:-devhub-change-me-service-secret-32chars}
       DEVHUB_MIRROR_DIR: /var/lib/devhub/repos
       DEVHUB_ASSETS_DIR: /var/lib/devhub/assets
+      DEVHUB_DOC_ASSETS_DIR: /var/lib/devhub/doc-assets
       DEVHUB_DB_WAIT_SECONDS: "45"
       TZ: Asia/Shanghai
     volumes:
       - ${DEVHUB_REPOS_DIR:-./.git}:/srv/repos/devhub:ro
       - ${DEVHUB_ASSETS_DIR:-./data/assets}:/var/lib/devhub/assets
+      - ${DEVHUB_DOC_ASSETS_DIR:-./data/doc-assets}:/var/lib/devhub/doc-assets
       - devhub_mirrors:/var/lib/devhub/repos
 
   web:

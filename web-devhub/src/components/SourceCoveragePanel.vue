@@ -1,12 +1,12 @@
 <template>
-  <div class="flex-1 min-h-0 flex flex-col overflow-hidden" style="background: var(--surface-0)">
+  <div class="clarify-panel" style="background: var(--surface-0)">
     <!-- Filter & Action Toolbar -->
     <div
       class="shrink-0 px-5 py-2.5 flex items-center justify-between flex-wrap gap-2"
       style="background: var(--surface-1); border-bottom: 1px solid var(--rule)"
     >
       <div class="flex items-center flex-wrap gap-2">
-        <select v-model="statusFilter" class="dh-select h-8 py-0 px-2 text-[12px] w-auto min-w-[120px]">
+        <select v-model="statusFilter" aria-label="覆盖状态" class="dh-select w-auto">
           <option value="">全部覆盖状态</option>
           <option value="linked">已关联 (linked)</option>
           <option value="background">背景信息 (background)</option>
@@ -16,7 +16,7 @@
           <option value="unchecked">未检查 (unchecked)</option>
         </select>
 
-        <select v-model="kindFilter" class="dh-select h-8 py-0 px-2 text-[12px] w-auto min-w-[116px]">
+        <select v-model="kindFilter" aria-label="来源类型" class="dh-select w-auto">
           <option value="">全部来源类型</option>
           <option value="section">文档章节</option>
           <option value="attachment">附件</option>
@@ -26,6 +26,7 @@
 
         <input
           v-model="keyword"
+            aria-label="搜索来源标识、变更点或备注"
           class="dh-input h-8 text-[12px] w-[200px]"
           type="search"
           placeholder="搜索来源标识、变更点或备注…"
@@ -51,6 +52,7 @@
             :key="stat.key"
             type="button"
             class="summary-tile"
+            :aria-pressed="statusFilter === stat.filterValue"
             :class="{ 'is-active': statusFilter === stat.filterValue }"
             @click="statusFilter = statusFilter === stat.filterValue ? '' : stat.filterValue"
           >
@@ -119,8 +121,9 @@
           class="rounded-[var(--radius-lg)] overflow-hidden"
           style="border: 1px solid var(--rule); background: var(--surface-0); box-shadow: var(--shadow-card)"
         >
-          <div class="overflow-x-auto">
-            <table class="w-full border-collapse text-[13px]">
+          <div class="overflow-x-auto" role="region" aria-label="来源覆盖表，可横向滚动" tabindex="0">
+            <table class="w-full min-w-[860px] border-collapse text-[13px]">
+              <caption class="sr-only">来源覆盖、关联变更点与检查状态</caption>
               <thead>
                 <tr style="background: var(--surface-1); border-bottom: 1px solid var(--rule); color: var(--ink-3)">
                   <th class="text-left font-semibold px-3.5 py-2.5 text-[11.5px]">来源标识</th>
@@ -202,15 +205,16 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">来源标识 (source_key) *</label>
           <input
             v-model="form.source_key"
+            aria-label="来源标识"
             class="dh-input mono"
             placeholder="如：PRD §3.2 订单状态机 或 assets/flow.png"
           />
         </div>
 
-        <div class="grid grid-cols-2 gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">来源类型</label>
-            <select v-model="form.source_kind" class="dh-select">
+            <label for="coverage-kind" class="text-[12px] font-medium" style="color: var(--ink-2)">来源类型</label>
+<select id="coverage-kind" v-model="form.source_kind" class="dh-select">
               <option value="section">文档章节 (section)</option>
               <option value="attachment">附件 (attachment)</option>
               <option value="diagram">图表/原型 (diagram)</option>
@@ -219,8 +223,8 @@
           </div>
 
           <div class="flex flex-col gap-1">
-            <label class="text-[12px] font-medium" style="color: var(--ink-2)">覆盖状态</label>
-            <select v-model="form.status" class="dh-select">
+            <label for="coverage-status" class="text-[12px] font-medium" style="color: var(--ink-2)">覆盖状态</label>
+<select id="coverage-status" v-model="form.status" class="dh-select">
               <option value="linked">已关联变更点 (linked)</option>
               <option value="background">纯背景信息 (background)</option>
               <option value="duplicate">与其他段落重复 (duplicate)</option>
@@ -232,8 +236,8 @@
         </div>
 
         <div class="flex flex-col gap-1">
-          <label class="text-[12px] font-medium" style="color: var(--ink-2)">关联变更点编号（逗号分隔，选填）</label>
-          <input v-model="form.cpRefsText" class="dh-input mono" placeholder="如：CP-01, CP-02" />
+          <label for="coverage-cps" class="text-[12px] font-medium" style="color: var(--ink-2)">关联变更点编号（逗号分隔，选填）</label>
+<input id="coverage-cps" v-model="form.cpRefsText" class="dh-input mono" placeholder="如：CP-01, CP-02" />
           <div v-if="changePoints.length" class="flex flex-wrap gap-1 mt-1">
             <button
               v-for="cp in changePoints.slice(0, 12)"
@@ -241,6 +245,7 @@
               type="button"
               class="dh-tag mono text-[10.5px] cursor-pointer"
               :class="parsedCpRefs.includes(cp.code) ? 'dh-tag--accent' : ''"
+              :aria-pressed="parsedCpRefs.includes(cp.code)"
               @click="toggleCpRef(cp.code)"
             >
               {{ cp.code }}
@@ -252,6 +257,7 @@
           <label class="text-[12px] font-medium" style="color: var(--ink-2)">备注说明（选填）</label>
           <textarea
             v-model="form.note"
+            aria-label="备注说明（选填）"
             class="dh-textarea"
             rows="3"
             placeholder="说明为何排除、背景摘要或不可读原因…"
@@ -487,7 +493,7 @@ async function submitForm() {
   background: var(--surface-0);
   cursor: pointer;
   text-align: left;
-  transition: all var(--motion);
+  transition: background var(--motion), border-color var(--motion);
 }
 .summary-tile:hover {
   border-color: var(--rule-strong);
@@ -497,6 +503,8 @@ async function submitForm() {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+.sc-row td { padding-block: calc((var(--row-height) - 24px) / 2); }
+.sc-row { height: var(--row-height); }
 .sc-row {
   border-bottom: 1px solid var(--rule);
   transition: background var(--motion);

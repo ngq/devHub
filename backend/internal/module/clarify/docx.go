@@ -3,11 +3,12 @@ package clarify
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
+	"gorm.io/gorm"
 	"io"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,8 +18,7 @@ import (
 
 var reHeadingNum = regexp.MustCompile(`(?i)^(?:heading|标题|title)\s*([1-6])?$`)
 
-// ImportDocxArchive 解析 Word (.docx) 文档：提取标题、正文、列表、表格与内嵌图片（落盘至 docx_media/），输出标准 Markdown。
-func ImportDocxArchive(rootDir, reqID, filename string, docxBytes []byte) (*ImportZipResult, error) {
+func importDocxArchive(ctx context.Context, db *gorm.DB, reqID, filename string, docxBytes []byte) (*ImportZipResult, error) {
 	safeID, err := sanitizeReqIDForFS(reqID)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func ImportDocxArchive(rootDir, reqID, filename string, docxBytes []byte) (*Impo
 		return nil, pkgerr.BadRequest(fmt.Sprintf("读取 word/document.xml 失败: %v", err))
 	}
 
-	reqDir := filepath.Join(rootDir, safeID)
+	var storageErr error
 	savedMedia := map[string]*AssetItem{}
 	assetsList := make([]AssetItem, 0)
 
@@ -97,8 +97,9 @@ func ImportDocxArchive(rootDir, reqID, filename string, docxBytes []byte) (*Impo
 		if perr != nil {
 			return ""
 		}
-		item, serr := saveAssetBytes(reqDir, safeID, relPath, mdata)
+		item, serr := saveAssetBytes(ctx, db, safeID, relPath, mdata)
 		if serr != nil {
+			storageErr = serr
 			return ""
 		}
 		savedMedia[normTarget] = item
@@ -107,6 +108,9 @@ func ImportDocxArchive(rootDir, reqID, filename string, docxBytes []byte) (*Impo
 	}
 
 	md := convertDocxXMLToMarkdown(docData, styleHeadings, extractImageByRID)
+	if storageErr != nil {
+		return nil, storageErr
+	}
 	if strings.TrimSpace(filename) == "" {
 		filename = "document.docx"
 	}

@@ -190,6 +190,9 @@ func (s *Store) SubmitReviewTx(ctx context.Context, art *model.Artifact, rev *Re
 	rev.ContentHash = art.ContentHash
 
 	err := s.data.DB(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := guardTestArtifact(tx, art); err != nil {
+			return err
+		}
 		if err := tx.Create(rev).Error; err != nil {
 			return err
 		}
@@ -224,21 +227,27 @@ func (s *Store) SubmitReviewTx(ctx context.Context, art *model.Artifact, rev *Re
 				Updates(map[string]any{"status": "approved", "updated_at": now}).Error; err != nil {
 				return err
 			}
-		case "request_changes":
-			q := tx.Model(&model.Block{}).Where("artifact_id = ?", art.ID)
-			if len(anchoredTargets) > 0 {
-				q = q.Where("anchor IN ?", anchoredTargets)
+		case "request_changes", "reject":
+			status := "in_progress"
+			if rev.Verdict == "reject" {
+				status = "draft"
 			}
-			if err := q.Updates(map[string]any{"origin": model.OriginHuman, "updated_at": now}).Error; err != nil {
-				return err
+			if rev.Verdict == "request_changes" || art.Kind == "test_case" {
+				q := tx.Model(&model.Block{}).Where("artifact_id = ?", art.ID)
+				if len(anchoredTargets) > 0 && rev.Verdict != "reject" {
+					q = q.Where("anchor IN ?", anchoredTargets)
+				}
+				updates := map[string]any{"origin": model.OriginHuman, "updated_at": now}
+				if art.Kind == "test_case" {
+					// A later re-approval must not revive evidence from before rejection.
+					updates["rev"] = gorm.Expr("rev + 1")
+				}
+				if err := q.Updates(updates).Error; err != nil {
+					return err
+				}
 			}
 			if err := tx.Model(&model.Artifact{}).Where("id = ?", art.ID).
-				Updates(map[string]any{"status": "in_progress", "updated_at": now}).Error; err != nil {
-				return err
-			}
-		case "reject":
-			if err := tx.Model(&model.Artifact{}).Where("id = ?", art.ID).
-				Updates(map[string]any{"status": "draft", "updated_at": now}).Error; err != nil {
+				Updates(map[string]any{"status": status, "updated_at": now}).Error; err != nil {
 				return err
 			}
 		}

@@ -5,8 +5,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/ngq/admin-platform/internal/pkg/docstorage"
+	"gorm.io/gorm"
 	"io"
 	"mime"
 	"net/http"
@@ -39,9 +42,9 @@ func decodeZipEntryName(f *zip.File) string {
 }
 
 const (
-	maxZipFiles          = 500
-	maxZipTotalBytes     = 150 << 20 // 150 MB
-	maxSingleAssetBytes  = 25 << 20  // 25 MB
+	maxZipFiles         = 500
+	maxZipTotalBytes    = 150 << 20 // 150 MB
+	maxSingleAssetBytes = 25 << 20  // 25 MB
 )
 
 var allowedAssetExts = map[string]bool{
@@ -166,7 +169,7 @@ func safeJoinReqAsset(reqDir, relPath string) (string, error) {
 	return absTarget, nil
 }
 
-func saveAssetBytes(reqDir, reqID, relPath string, data []byte) (*AssetItem, error) {
+func saveAssetBytes(ctx context.Context, db *gorm.DB, reqID, relPath string, data []byte) (*AssetItem, error) {
 	if int64(len(data)) > maxSingleAssetBytes {
 		return nil, pkgerr.BadRequest(fmt.Sprintf("单个附件 %s 超过 25MB 限制", relPath))
 	}
@@ -174,19 +177,18 @@ func saveAssetBytes(reqDir, reqID, relPath string, data []byte) (*AssetItem, err
 	if !allowedAssetExts[ext] {
 		return nil, pkgerr.BadRequest(fmt.Sprintf("不支持的附件类型 %q", ext))
 	}
-	absTarget, err := safeJoinReqAsset(reqDir, relPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(absTarget), 0o755); err != nil {
-		return nil, pkgerr.InternalError(fmt.Sprintf("创建附件目录失败: %v", err))
-	}
-	if err := os.WriteFile(absTarget, data, 0o644); err != nil {
-		return nil, pkgerr.InternalError(fmt.Sprintf("写入附件失败: %v", err))
-	}
 	ct := mime.TypeByExtension(ext)
 	if ct == "" {
 		ct = http.DetectContentType(data)
+	}
+	key := fmt.Sprintf("requirements/%x", sha256.Sum256(data))
+	driver, err := docstorage.Put(ctx, key, data, ct)
+	if err != nil {
+		return nil, pkgerr.InternalError("附件写入失败，请检查存储配置")
+	}
+	if err = db.WithContext(ctx).Exec(`INSERT INTO dh_req_asset(req_id,rel_path,driver,object_key,size,content_type) VALUES(?,?,?,?,?,?)
+	 ON CONFLICT(req_id,rel_path) DO UPDATE SET driver=excluded.driver,object_key=excluded.object_key,size=excluded.size,content_type=excluded.content_type`, reqID, relPath, driver, key, len(data), ct).Error; err != nil {
+		return nil, err
 	}
 	return &AssetItem{
 		RelPath:     relPath,
@@ -197,8 +199,7 @@ func saveAssetBytes(reqDir, reqID, relPath string, data []byte) (*AssetItem, err
 	}, nil
 }
 
-// ImportZipArchive 解压飞书/Notion/思源等导出的 .zip（含 .md + 图片目录）并按相对路径落盘。
-func ImportZipArchive(rootDir, reqID string, zipBytes []byte) (*ImportZipResult, error) {
+func importZipArchive(ctx context.Context, db *gorm.DB, reqID string, zipBytes []byte) (*ImportZipResult, error) {
 	safeID, err := sanitizeReqIDForFS(reqID)
 	if err != nil {
 		return nil, err
@@ -277,7 +278,6 @@ func ImportZipArchive(rootDir, reqID string, zipBytes []byte) (*ImportZipResult,
 		}
 	}
 
-	reqDir := filepath.Join(rootDir, safeID)
 	res := &ImportZipResult{Assets: make([]AssetItem, 0)}
 	if mdIdx >= 0 {
 		res.Markdown = string(entries[mdIdx].data)
@@ -300,9 +300,9 @@ func ImportZipArchive(rootDir, reqID string, zipBytes []byte) (*ImportZipResult,
 		if !allowedAssetExts[ext] {
 			continue
 		}
-		item, serr := saveAssetBytes(reqDir, safeID, rel, e.data)
+		item, serr := saveAssetBytes(ctx, db, safeID, rel, e.data)
 		if serr != nil {
-			continue
+			return nil, serr
 		}
 		res.Assets = append(res.Assets, *item)
 	}
@@ -310,14 +310,24 @@ func ImportZipArchive(rootDir, reqID string, zipBytes []byte) (*ImportZipResult,
 	return res, nil
 }
 
-// ListReqAssets 列出指定需求已上传的全部附件。
-func ListReqAssets(rootDir, reqID string) ([]AssetItem, error) {
+// Database references take precedence over files from pre-object-storage installations.
+func listReqAssets(ctx context.Context, db *gorm.DB, rootDir, reqID string) ([]AssetItem, error) {
 	safeID, err := sanitizeReqIDForFS(reqID)
 	if err != nil {
 		return nil, err
 	}
 	reqDir := filepath.Join(rootDir, safeID)
 	items := make([]AssetItem, 0)
+	if err := db.WithContext(ctx).Table("dh_req_asset").Select("rel_path,size,content_type").Where("req_id=?", safeID).Order("rel_path").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(items))
+	for i := range items {
+		item := &items[i]
+		item.URL = buildAssetPublicURL(safeID, item.RelPath)
+		item.IsImage = imageExts[strings.ToLower(path.Ext(item.RelPath))]
+		seen[item.RelPath] = true
+	}
 	if _, err := os.Stat(reqDir); os.IsNotExist(err) {
 		return items, nil
 	}
@@ -330,6 +340,9 @@ func ListReqAssets(rootDir, reqID string) ([]AssetItem, error) {
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
+		if seen[relSlash] {
+			return nil
+		}
 		ext := strings.ToLower(path.Ext(relSlash))
 		if !allowedAssetExts[ext] {
 			return nil
@@ -352,7 +365,7 @@ func ListReqAssets(rootDir, reqID string) ([]AssetItem, error) {
 	return items, nil
 }
 
-// UploadAssets 接收单张截图（Ctrl+V）或多图/目录上传，保存到本地挂载目录。
+// UploadAssets 接收单张截图、多图和目录上传。
 func (h *Handler) UploadAssets(ctx gorp.Context) {
 	reqID, err := sanitizeReqIDForFS(ctx.Param("id"))
 	if err != nil {
@@ -380,7 +393,6 @@ func (h *Handler) UploadAssets(ctx gorp.Context) {
 	}
 	relPaths := form.Value["paths"]
 	singleRelPath := strings.TrimSpace(req.FormValue("rel_path"))
-	reqDir := filepath.Join(AssetsRootDir(), reqID)
 
 	saved := make([]AssetItem, 0, len(files))
 	for i, fh := range files {
@@ -418,7 +430,7 @@ func (h *Handler) UploadAssets(ctx gorp.Context) {
 			relPath = fmt.Sprintf("images/%s_%s%s", time.Now().Format("20060102_150405"), randomHex(4), ext)
 		}
 
-		item, serr := saveAssetBytes(reqDir, reqID, relPath, data)
+		item, serr := saveAssetBytes(ctx.Context(), h.svc.store.data.DB(ctx.Context()), reqID, relPath, data)
 		if serr != nil {
 			httpx.Error(ctx, serr)
 			return
@@ -464,9 +476,9 @@ func (h *Handler) ImportDoc(ctx gorp.Context) {
 	var res *ImportZipResult
 	switch ext {
 	case ".zip":
-		res, err = ImportZipArchive(AssetsRootDir(), reqID, data)
+		res, err = importZipArchive(ctx.Context(), h.svc.store.data.DB(ctx.Context()), reqID, data)
 	case ".docx":
-		res, err = ImportDocxArchive(AssetsRootDir(), reqID, filename, data)
+		res, err = importDocxArchive(ctx.Context(), h.svc.store.data.DB(ctx.Context()), reqID, filename, data)
 	case ".doc":
 		httpx.Error(ctx, pkgerr.BadRequest("暂不支持旧版 .doc 二进制格式，请在 Word/WPS 中「另存为 .docx」后再导入"))
 		return
@@ -514,7 +526,7 @@ func (h *Handler) ImportZip(ctx gorp.Context) {
 		httpx.Error(ctx, pkgerr.BadRequest("ZIP 文件超过 150MB 限制"))
 		return
 	}
-	res, err := ImportZipArchive(AssetsRootDir(), reqID, data)
+	res, err := importZipArchive(ctx.Context(), h.svc.store.data.DB(ctx.Context()), reqID, data)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return
@@ -529,7 +541,7 @@ func (h *Handler) ListAssets(ctx gorp.Context) {
 		httpx.Error(ctx, err)
 		return
 	}
-	items, err := ListReqAssets(AssetsRootDir(), reqID)
+	items, err := listReqAssets(ctx.Context(), h.svc.store.data.DB(ctx.Context()), AssetsRootDir(), reqID)
 	if err != nil {
 		httpx.Error(ctx, err)
 		return
@@ -552,6 +564,23 @@ func (h *Handler) ServeAsset(ctx gorp.Context) {
 	ext := strings.ToLower(path.Ext(rel))
 	if !allowedAssetExts[ext] {
 		ctx.Status(http.StatusForbidden)
+		return
+	}
+	var asset reqAsset
+	result := h.svc.store.data.DB(ctx.Context()).Table("dh_req_asset").Where("req_id=? AND rel_path=?", reqID, rel).Take(&asset)
+	if result.Error == nil {
+		data, err := docstorage.Read(ctx.Context(), asset.Driver, asset.ObjectKey)
+		if err != nil {
+			ctx.Status(http.StatusBadGateway)
+			return
+		}
+		ctx.SetHeader("X-Content-Type-Options", "nosniff")
+		ctx.SetHeader("Cache-Control", "no-cache")
+		ctx.Data(http.StatusOK, asset.ContentType, data)
+		return
+	}
+	if result.Error != gorm.ErrRecordNotFound {
+		ctx.Status(http.StatusInternalServerError)
 		return
 	}
 	reqDir := filepath.Join(AssetsRootDir(), reqID)
@@ -586,4 +615,8 @@ func (h *Handler) ServeAsset(ctx gorp.Context) {
 	ctx.File(absTarget)
 }
 
-var _ context.Context = nil
+type reqAsset struct {
+	Driver      string
+	ObjectKey   string
+	ContentType string
+}

@@ -38,6 +38,12 @@ DATABASE_DSN=postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disabl
 
 > 说明：默认 [`docker-compose.yml`](docker-compose.yml) 中后端容器使用 `network_mode: host` 并监听 `:19080`，可直接以宿主机 IP 访问原生 PostgreSQL；前端 Nginx 监听宿主机 `:13000` 并自动代理 `/api/` 与 `/mcp`。
 
+#### 图片和附件存储
+
+文档正文、协作版本和资源权限保存在 PostgreSQL。上传的图片及附件优先使用阿里云 OSS；在根目录 `.env` 中配置 `DEVHUB_OSS_REGION`（例如 `cn-hangzhou`）、`DEVHUB_OSS_BUCKET`、`DEVHUB_OSS_ACCESS_KEY_ID` 和 `DEVHUB_OSS_ACCESS_KEY_SECRET`。自定义服务地址可设置 `DEVHUB_OSS_ENDPOINT`，临时凭证还需要 `DEVHUB_OSS_SECURITY_TOKEN`。密钥仅交给后端；配置不完整或上传失败时会报错，不会静默改存本地。
+
+完全未设置上述变量时，新文件保存在服务端 `DEVHUB_DOC_ASSETS_DIR`（Compose 宿主机默认 `./data/doc-assets`）。旧版需求附件仍从 `DEVHUB_ASSETS_DIR` 读取。切换存储时请保留原有存储及读取配置；多实例请使用同一 OSS 桶，或为所有实例挂载同一个持久化目录。备份时除数据库外还需包含文件目录及 OSS 对象。升级前请为 PostgreSQL 安装 `pg_trgm` 扩展或授予迁移账号创建该扩展的权限。
+
 ### 3. 构建并启动
 
 ```bash
@@ -45,7 +51,7 @@ DATABASE_DSN=postgres://postgres:123456@192.168.3.38:5432/dev_hub?sslmode=disabl
 docker compose up -d --build
 ```
 
-启动后后端会自动执行 Goose SQL 迁移（`00001_init_schema.sql` 与 `00002_devhub_schema.sql`）并初始化默认管理员账号。
+启动后后端会自动执行尚未应用的 Goose SQL 迁移并初始化默认管理员账号。
 
 ### 4. 访问与验证
 

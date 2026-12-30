@@ -1,120 +1,63 @@
 @import "tailwindcss";
 
-/* =========================================================
-   DevHub Craft Design System v4
-   - Style B (default): "modern" — Linear / Feishu / Raycast Craft
-   - Style A: "mono" — Vercel / spec-clarify Swiss Precision
-   - Orthogonal Color Scheme: system | light | dark
-   ========================================================= */
+/* DevHub 2.0. Color scheme, palette and layout density are independent. */
+:root { color-scheme: light dark; }
+:root[data-color-scheme="light"] { color-scheme: light; }
+:root[data-color-scheme="dark"] { color-scheme: dark; }
 
-:root,
-:root[data-color-scheme="system"] {
-  color-scheme: light dark;
+:root, [data-ui-style="graphite"] {
+  --accent: light-dark(#4f46e5, #a5b4fc);
+  --accent-soft: light-dark(#eef2ff, #22263a);
 }
-:root[data-color-scheme="light"] {
-  color-scheme: light;
+[data-ui-style="ocean"] {
+  --accent: light-dark(#075cad, #84c5ff);
+  --accent-soft: light-dark(#e5f3ff, #162c40);
 }
-:root[data-color-scheme="dark"] {
-  color-scheme: dark;
+[data-ui-style="forest"] {
+  --accent: light-dark(#09674d, #76dbb5);
+  --accent-soft: light-dark(#ddf5eb, #16342b);
 }
-
-/* ---------- Style B (Default): Linear / Feishu Modern Craft ---------- */
-:root,
-:root[data-ui-style="modern"] {
-  --ink: light-dark(#0f172a, #f1f5f9);
-  --ink-body: light-dark(#334155, #cbd5e1);
-  --ink-2: light-dark(#475569, #94a3b8);
-  --ink-3: light-dark(#64748b, #64748b);
-  --ink-4: light-dark(#94a3b8, #475569);
-
-  --canvas: light-dark(#f6f7fb, #0b0d12);
-  --surface-0: light-dark(#ffffff, #12151e);
-  --surface-1: light-dark(#f1f3f9, #161a24);
-  --surface-2: light-dark(#e6e9f2, #1e2330);
-  --surface-3: light-dark(#d8deeb, #262c3b);
-  --surface-code: light-dark(#f4f6fb, #0e1118);
-
-  --rule: light-dark(rgba(15, 23, 42, 0.07), rgba(255, 255, 255, 0.075));
-  --rule-strong: light-dark(rgba(15, 23, 42, 0.13), rgba(255, 255, 255, 0.14));
-
-  --accent: light-dark(#4f46e5, #6366f1);
-  --accent-hover: light-dark(#4338ca, #818cf8);
-  --accent-fg: #ffffff;
-  --accent-soft: light-dark(rgba(79, 70, 229, 0.09), rgba(99, 102, 241, 0.18));
-  --accent-ring: light-dark(rgba(79, 70, 229, 0.2), rgba(99, 102, 241, 0.32));
-  --accent-grad: light-dark(linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%), linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%));
-
-  --radius-sm: 6px;
-  --radius: 9px;
-  --radius-lg: 14px;
-
-  --shadow-xs: light-dark(
-    0 1px 2px rgba(15, 23, 42, 0.05),
-    0 1px 2px rgba(0, 0, 0, 0.4)
-  );
-  --shadow-card: light-dark(
-    0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -6px rgba(15, 23, 42, 0.06),
-    0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px -8px rgba(0, 0, 0, 0.4)
-  );
-  --shadow-card-hover: light-dark(
-    0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 12px 28px -8px rgba(79, 70, 229, 0.1),
-    0 6px 20px -4px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(99, 102, 241, 0.25)
-  );
-  --shadow-pill: light-dark(
-    0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04),
-    0 1px 3px rgba(0, 0, 0, 0.5)
-  );
-  --shadow-modal: light-dark(
-    0 24px 60px -12px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.06),
-    0 28px 70px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08)
-  );
-  --card-pad: 20px;
+[data-ui-style="mono"] {
+  --accent: light-dark(#202124, #f2f2f3);
+  --accent-soft: light-dark(#e8e8e9, #313236);
 }
-
-/* ---------- Style A: Vercel / spec-clarify Swiss Monochrome ---------- */
-:root[data-ui-style="mono"] {
-  --ink: light-dark(#0a0a0a, #ededed);
-  --ink-body: light-dark(#171717, #d4d4d4);
-  --ink-2: light-dark(#404040, #a3a3a3);
-  --ink-3: light-dark(#666666, #737373);
-  --ink-4: light-dark(#8f8f8f, #525252);
-
-  --canvas: light-dark(#fafafa, #0a0a0a);
-  --surface-0: light-dark(#ffffff, #111111);
-  --surface-1: light-dark(#f4f4f5, #171717);
-  --surface-2: light-dark(#e9e9ec, #212121);
-  --surface-3: light-dark(#dcdce0, #2b2b2b);
-  --surface-code: light-dark(#f4f4f5, #161616);
-
-  --rule: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.09));
-  --rule-strong: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.18));
-
-  --accent: light-dark(#0a0a0a, #ededed);
-  --accent-hover: light-dark(#262626, #ffffff);
-  --accent-fg: light-dark(#ffffff, #0a0a0a);
-  --accent-soft: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
-  --accent-ring: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.2));
-  --accent-grad: light-dark(linear-gradient(180deg, #1f1f1f 0%, #0a0a0a 100%), linear-gradient(180deg, #ffffff 0%, #d4d4d4 100%));
-
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 8px;
-
-  --shadow-xs: light-dark(0 1px 1px rgba(0, 0, 0, 0.04), none);
-  --shadow-card: light-dark(0 1px 2px rgba(0, 0, 0, 0.03), none);
-  --shadow-card-hover: light-dark(0 4px 12px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.16));
-  --shadow-pill: light-dark(0 1px 2px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.4));
-  --shadow-modal: light-dark(0 16px 40px rgba(0, 0, 0, 0.14), 0 20px 50px rgba(0, 0, 0, 0.68));
-  --card-pad: 18px;
-}
-
-/* ---------- Restrained Semantic Colors ---------- */
 :root {
-  --dot-danger: light-dark(#dc2626, #f87171);
-  --dot-open: light-dark(#d97706, #fbbf24);
-  --dot-ok: light-dark(#059669, #34d399);
-  --dot-info: light-dark(#2563eb, #60a5fa);
-  --dot-muted: light-dark(#94a3b8, #64748b);
+  --ink: light-dark(#17181c, #f3f4f6);
+  --ink-body: light-dark(#363a43, #d4d6dc);
+  --ink-2: light-dark(#494f5c, #c0c4cd);
+  --ink-3: light-dark(#616874, #a1a6b0);
+  --ink-4: light-dark(#606674, #a2a8b2);
+  --canvas: light-dark(#f8f9fb, #101113);
+  --surface-0: light-dark(#fff, #17181b);
+  --surface-1: light-dark(#f5f6f8, #131416);
+  --surface-2: light-dark(#edeff3, #232529);
+  --surface-3: light-dark(#dee1e8, #34363d);
+  --surface-code: light-dark(#f6f7f9, #111215);
+  --rule: light-dark(#e8eaef, #292b30);
+  --rule-strong: light-dark(#d6d9e1, #3a3d45);
+  --control-boundary: light-dark(#818897, #7e8491);
+  --accent-fg: light-dark(#fff, #14162b);
+  --accent-hover: color-mix(in srgb, var(--accent) 85%, var(--ink));
+  --accent-ring: color-mix(in srgb, var(--accent) 20%, transparent);
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --radius-modal: 14px;
+  --shadow-xs: none;
+  --shadow-card: none;
+  --shadow-card-hover: none;
+  --shadow-pill: 0 1px 3px #14162212;
+  --shadow-modal: 0 14px 48px light-dark(#14162229, #0007), 0 2px 8px #0001;
+  --card-pad: 20px;
+  --page-pad: 32px;
+  --control-height: 36px;
+  --row-height: 48px;
+  --nav-height: 36px;
+  --dot-danger: light-dark(#b4232b, #ffa3a3);
+  --dot-open: light-dark(#955000, #f7c66c);
+  --dot-ok: light-dark(#086549, #67d6b2);
+  --dot-info: light-dark(#1c57b2, #88bdff);
+  --dot-muted: light-dark(#747c8c, #989ead);
 
   --alert-danger-bg: light-dark(rgba(220, 38, 38, 0.06), rgba(248, 113, 113, 0.11));
   --alert-ok-bg: light-dark(rgba(5, 150, 105, 0.07), rgba(52, 211, 153, 0.12));
@@ -125,9 +68,46 @@
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --sidebar-width: 244px;
+  --sidebar-width: 240px;
   --master-width: 364px;
-  --motion: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  --motion: 120ms ease-out;
+}
+:root[data-density="compact"] {
+  --card-pad: 14px;
+  --page-pad: 20px;
+  --control-height: 30px;
+  --row-height: 36px;
+  --nav-height: 30px;
+}
+@media (max-width: 767px) {
+  :root[data-density] { --page-pad: 16px; --card-pad: 14px; }
+}
+@media (pointer: coarse) {
+  :root[data-density] { --control-height: 44px; --nav-height: 44px; --row-height: 48px; }
+  :is(.dh-btn, .dh-input, .dh-select) { min-height:44px; }
+  .dh-btn { min-width:44px; }
+}
+:where(input, select, button, textarea) { accent-color: var(--accent); }
+:where(button, a, select, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:where(button, a) > .lucide { flex-shrink:0; stroke-width:1.8; }
+.dh-dialog {
+  width:calc(100vw - 32px);
+  max-height:calc(100dvh - 48px - env(safe-area-inset-bottom));
+  padding:clamp(16px, 3vw, 24px);
+  overscroll-behavior:contain;
+  overflow-wrap:anywhere;
+}
+.dh-dialog > * { flex-shrink:0; min-width:0; }
+.dh-dialog pre { overflow-x:auto; max-width:100%; }
+.dh-dialog[data-state="open"] { animation:dialog-in 180ms ease-out; }
+.dh-overlay[data-state="open"] { animation:fade-in 150ms ease-out; }
+@keyframes dialog-in { from { opacity:0; transform:translateY(5px) } }
+@keyframes fade-in { from { opacity:0 } }
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation-duration:0.01ms !important; transition-duration:0.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; }
 }
 
 html, body {
@@ -159,10 +139,10 @@ html, body {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 34px;
-    padding: 0 13px;
+    height: var(--control-height);
+    padding: 0 12px;
     border: 1px solid var(--rule-strong);
-    border-radius: var(--radius);
+    border-radius: var(--radius-sm);
     background: var(--surface-0);
     color: var(--ink);
     font-size: 13px;
@@ -184,14 +164,13 @@ html, body {
     cursor: not-allowed;
   }
   .dh-btn--primary {
-    background: var(--accent-grad);
+    background: var(--accent);
     border-color: transparent;
     color: var(--accent-fg);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    font-weight: 550;
   }
   .dh-btn--primary:hover:not(:disabled) {
-    filter: brightness(1.06);
-    background: var(--accent-grad);
+    background: var(--accent-hover);
     border-color: transparent;
   }
   .dh-btn--ghost {
@@ -209,15 +188,16 @@ html, body {
     color: var(--dot-danger);
   }
   .dh-btn--sm {
-    height: 29px;
+    height: max(28px, calc(var(--control-height) - 6px));
     padding: 0 10px;
     font-size: 12.5px;
   }
 
   .dh-input, .dh-textarea, .dh-select {
     width: 100%;
-    padding: 7px 11px;
-    border: 1px solid var(--rule-strong);
+    min-width: 0;
+    padding: 5px 11px;
+    border: 1px solid var(--control-boundary);
     border-radius: var(--radius);
     background: var(--surface-0);
     color: var(--ink);
@@ -227,10 +207,13 @@ html, body {
     box-shadow: var(--shadow-xs);
     transition: border-color var(--motion), box-shadow var(--motion), background var(--motion);
   }
+  .dh-input { height:var(--control-height); }
+  :is(.dh-select,.dh-input,.dh-textarea):disabled { color:var(--ink-3); background-color:var(--surface-1); cursor:not-allowed; }
+  :is(.dh-select,.dh-input,.dh-textarea)[aria-invalid="true"] { border-color:var(--dot-danger); }
   .dh-select {
     appearance: none;
     -webkit-appearance: none;
-    height: 34px;
+    height: var(--control-height);
     padding: 0 28px 0 10px;
     line-height: normal;
     cursor: pointer;
@@ -258,9 +241,8 @@ html, body {
     transition: border-color var(--motion), box-shadow var(--motion), transform var(--motion);
   }
   .dh-card--interactive:hover {
-    border-color: var(--rule-strong);
-    box-shadow: var(--shadow-card-hover);
-    transform: translateY(-1px);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent-soft) 45%,var(--surface-0));
   }
   .dh-card--muted {
     background: var(--surface-1);
@@ -274,9 +256,9 @@ html, body {
     height: 22px;
     padding: 0 8px;
     border: 1px solid var(--rule);
-    border-radius: 999px;
+    border-radius: 4px;
     background: var(--surface-1);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--ink-2);
     white-space: nowrap;
@@ -397,7 +379,8 @@ html, body {
   overflow-x: auto;
 }
 .dh-prose pre code { padding: 0; border: none; background: transparent; font-size: 12.5px; line-height: 1.6; }
-.dh-prose table { width: 100%; border-collapse: collapse; margin: 0.8em 0; font-size: 13.5px; }
+.dh-prose table { display:block; overflow:auto; width:100%; border-collapse:collapse; margin:0.8em 0; font-size:13.5px; }
+.dh-prose tr { height:var(--row-height); }
 .dh-prose th, .dh-prose td { border: 1px solid var(--rule); padding: 8px 12px; text-align: left; }
 .dh-prose th { background: var(--surface-1); font-weight: 600; }
 
@@ -468,7 +451,7 @@ html, body {
 .tiptap th, .tiptap td { border: 1px solid var(--rule); padding: 8px 12px; min-width: 80px; vertical-align: top; }
 .tiptap th { background: var(--surface-1); font-weight: 600; text-align: left; }
 .tiptap hr { border: none; border-top: 1px solid var(--rule); margin: 1.6em 0; }
-.tiptap img, .dh-prose img {
+.tiptap img:not(.ProseMirror-separator), .dh-prose img {
   max-width: 100%;
   height: auto;
   border-radius: var(--radius);

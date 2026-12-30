@@ -1,4 +1,6 @@
 import MarkdownIt from 'markdown-it';
+import { enableLineBreaks } from './markdownBreaks';
+import { documentFile } from '@/components/docs/documentAssets';
 import hljs from 'highlight.js/lib/core';
 import go from 'highlight.js/lib/languages/go';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -39,10 +41,22 @@ const md = new MarkdownIt({
   },
 });
 
+enableLineBreaks(md);
+
+// Authenticated document URLs are not public requirement assets. Keep the
+// stable path as data until the viewer resolves it with a bearer token.
+const renderImage = md.renderer.rules.image!;
+md.renderer.rules.image = (tokens, idx, options, env, renderer) => {
+  const token = tokens[idx];
+  const src = token.attrGet('src') || '';
+  if (documentFile(src)) token.attrs![token.attrIndex('src')][0] = 'data-document-src';
+  return renderImage(tokens, idx, options, env, renderer);
+};
+
 export function resolveReqAssetUrl(rawSrc: string, reqId?: string): string {
   const src = (rawSrc || '').trim().replace(/^<|>$/g, '');
   if (!src) return '';
-  if (/^(?:https?:|data:|blob:|\/api\/)/i.test(src)) return src;
+  if (documentFile(src) || /^(?:https?:|data:|blob:|\/api\/)/i.test(src)) return src;
   if (!reqId) return src;
   const cleaned = src.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
   const encoded = cleaned

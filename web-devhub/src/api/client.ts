@@ -1,18 +1,41 @@
+import { readSetting, writeSetting } from '@/settings';
+
 const TOKEN_KEY = 'devhub_access_token';
 const REFRESH_KEY = 'devhub_refresh_token';
 
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || '';
+  return readSetting(TOKEN_KEY) || '';
+}
+
+// Requests belong to the login that mounted this page. A storage change in
+// another tab must not silently give its new credentials to existing forms.
+let credential = getToken();
+let session = new AbortController();
+
+export function currentSession() {
+  if (credential !== getToken()) session.abort();
+  return session.signal;
+}
+
+export function onAccountChange() {
+  if (credential === getToken()) return;
+  session.abort();
+  window.location.reload();
 }
 
 export function setTokens(access: string, refresh?: string) {
-  localStorage.setItem(TOKEN_KEY, access);
-  if (refresh) localStorage.setItem(REFRESH_KEY, refresh);
+  session.abort();
+  credential = access;
+  session = new AbortController();
+  writeSetting(TOKEN_KEY, access);
+  if (refresh) writeSetting(REFRESH_KEY, refresh);
 }
 
 export function clearTokens() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  session.abort();
+  credential = '';
+  writeSetting(TOKEN_KEY, null);
+  writeSetting(REFRESH_KEY, null);
 }
 
 export interface ApiEnvelope<T = any> {
@@ -37,7 +60,7 @@ export class ApiError extends Error {
 async function request<T>(
   method: string,
   path: string,
-  options?: { params?: Record<string, any>; body?: any; skipAuth?: boolean },
+  options?: { params?: object; body?: unknown; skipAuth?: boolean; signal?: AbortSignal },
 ): Promise<T> {
   let url = `/api/v1${path}`;
   if (options?.params) {
@@ -49,27 +72,27 @@ async function request<T>(
     if (q) url += `?${q}`;
   }
 
-  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
   const headers: Record<string, string> = {};
-  if (options?.body !== undefined && !isFormData) {
+  let body: FormData | string | undefined;
+  if (options?.body instanceof FormData) {
+    body = options.body;
+  } else if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(options.body);
   }
-  const token = getToken();
-  if (token && !options?.skipAuth) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
+  const login = options?.skipAuth ? undefined : currentSession();
+  if (login && credential) headers['Authorization'] = `Bearer ${credential}`;
   const res = await fetch(url, {
+    signal: login && options?.signal ? AbortSignal.any([login, options.signal]) : login ?? options?.signal,
     method,
     headers,
-    body:
-      options?.body === undefined
-        ? undefined
-        : isFormData
-          ? options.body
-          : JSON.stringify(options.body),
+    body,
   });
 
+  if (login) {
+    currentSession();
+    login.throwIfAborted();
+  }
   if (res.status === 401 && !options?.skipAuth) {
     clearTokens();
     if (window.location.pathname !== '/login') {
@@ -79,6 +102,7 @@ async function request<T>(
   }
 
   const text = await res.text();
+  login?.throwIfAborted();
   let json: any = {};
   try {
     json = text ? JSON.parse(text) : {};
@@ -96,8 +120,9 @@ async function request<T>(
 }
 
 export const http = {
-  get: <T>(path: string, params?: Record<string, any>) => request<T>('GET', path, { params }),
-  post: <T>(path: string, body?: any, skipAuth?: boolean) =>
-    request<T>('POST', path, { body, skipAuth }),
+  get: <T>(path: string, params?: object, signal?: AbortSignal) =>
+    request<T>('GET', path, { params, signal }),
+  post: <T>(path: string, body?: unknown, skipAuth?: boolean, signal?: AbortSignal) =>
+    request<T>('POST', path, { body, skipAuth, signal }),
   upload: <T>(path: string, formData: FormData) => request<T>('POST', path, { body: formData }),
 };

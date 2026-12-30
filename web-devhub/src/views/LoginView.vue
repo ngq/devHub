@@ -1,31 +1,19 @@
 <template>
-  <div class="login-bg min-h-dvh flex items-center justify-center p-6">
-    <div class="dh-card w-full max-w-[400px] flex flex-col gap-6 p-8" style="box-shadow: var(--shadow-modal)">
-      <div class="flex items-start justify-between">
-        <div>
-          <div class="flex items-center gap-2.5">
-            <span
-              class="inline-flex items-center justify-center w-8 h-8 mono text-[12px] font-bold shadow-xs"
-              style="background: var(--accent-grad); color: var(--accent-fg); border-radius: var(--radius)"
-            >
-              DH
-            </span>
-            <h1 class="m-0 text-[19px] font-semibold tracking-tight">DevHub</h1>
-          </div>
-          <p class="mt-2.5 mb-0 text-[13px]" style="color: var(--ink-3)">
-            中大型需求多角色研发协同工作台
-          </p>
-        </div>
-        <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" @click="app.toggleUiStyle()">
-          {{ app.uiStyle === 'modern' ? '现代' : '极简' }}
-        </button>
-      </div>
-
-      <form class="flex flex-col gap-3.5" @submit.prevent="handleLogin">
-        <div v-if="errorMsg" class="dh-alert dh-alert--danger">{{ errorMsg }}</div>
+  <main class="login-bg">
+    <header class="flex items-center justify-between gap-4">
+      <span class="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-tight">
+        <span class="brand"><Layers :size="20" /></span>DevHub
+      </span>
+      <AppearanceButton label />
+    </header>
+    <section class="login-box">
+      <h1>登录工作台</h1>
+      <p class="mt-2 text-[var(--ink-3)]">使用团队账号继续协作</p>
+      <form class="flex flex-col gap-5 mt-7" @submit.prevent="handleLogin">
+        <div v-if="errorMsg" class="dh-alert dh-alert--danger" role="alert">{{ errorMsg }}</div>
 
         <div class="flex flex-col gap-1.5">
-          <label for="u" class="text-[12px] font-medium" style="color: var(--ink-2)">账号</label>
+          <label for="u">账号</label>
           <input
             id="u"
             v-model="username"
@@ -38,7 +26,7 @@
         </div>
 
         <div class="flex flex-col gap-1.5">
-          <label for="p" class="text-[12px] font-medium" style="color: var(--ink-2)">密码</label>
+          <label for="p">密码</label>
           <input
             id="p"
             v-model="password"
@@ -50,20 +38,18 @@
           />
         </div>
 
-        <button
-          type="submit"
-          class="dh-btn dh-btn--primary w-full h-9 mt-1"
-          :disabled="loading"
-        >
-          {{ loading ? '登录中…' : '登录工作台' }}
+        <button type="submit" class="dh-btn dh-btn--primary w-full mt-1" :disabled="loading">
+          {{ loading ? '登录中…' : '登录' }}<ArrowRight v-if="!loading" :size="16" />
         </button>
       </form>
-    </div>
-  </div>
+    </section>
+  </main>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import { Layers, ArrowRight } from 'lucide-vue-next';
+import AppearanceButton from '@/components/AppearanceButton.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi } from '@/api/devhub';
 import { setTokens } from '@/api/client';
@@ -78,6 +64,7 @@ const loading = ref(false);
 const errorMsg = ref('');
 
 async function handleLogin() {
+  if (loading.value) return;
   errorMsg.value = '';
   loading.value = true;
   try {
@@ -96,9 +83,42 @@ async function handleLogin() {
 
 <style scoped>
 .login-bg {
-  background:
-    radial-gradient(600px circle at 20% 15%, var(--accent-soft), transparent 60%),
-    radial-gradient(500px circle at 85% 85%, var(--accent-soft), transparent 55%),
-    var(--canvas);
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: clamp(16px, 3vw, 40px);
+}
+.brand {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: 9px;
+}
+.login-box {
+  align-self: center;
+  margin: 36px auto clamp(36px, 10vh, 112px);
+  width: min(100%, 414px);
+  padding: clamp(22px, 5vw, 36px);
+  background: var(--surface-0);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+}
+h1 {
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+label {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink-body);
+}
+form .dh-input,
+form .dh-btn {
+  font-size: 14px;
+  height: 44px;
 }
 </style>

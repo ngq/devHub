@@ -1,15 +1,11 @@
 <template>
-  <div class="max-w-[960px] w-full mx-auto px-8 py-8 flex flex-col gap-6">
+  <div class="guide max-w-[1024px] w-full mx-auto flex flex-col gap-6">
     <!-- Header -->
     <div class="flex items-end justify-between flex-wrap gap-3 pb-4" style="border-bottom: 1px solid var(--rule)">
       <div>
-        <div class="flex items-center gap-2 mb-1">
-          <span class="dh-tag dh-tag--accent">使用文档</span>
-          <span class="mono text-[11.5px]" style="color: var(--ink-3)">DevHub v2.1</span>
-        </div>
-        <h1 class="m-0 text-[24px] font-semibold tracking-tight">DevHub 研发协同平台使用指南</h1>
+        <h1 class="m-0 text-[24px] font-semibold tracking-tight">使用指南</h1>
         <p class="mt-1 mb-0 text-[13.5px]" style="color: var(--ink-3)">
-          面向中大型复杂需求 · 零 AI 依赖完整可用，接入方式 A（IDE MCP）或方式 B（Web AI）倍速提效。
+          从需求起草到交付验收。所有步骤都可手动完成，也可以接入 AI 辅助评审。
         </p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
@@ -20,8 +16,20 @@
       </div>
     </div>
 
+    <section class="dh-alert text-[13px] leading-6">
+      <router-link to="/docs" class="font-semibold" style="color:var(--accent)">文档空间 · 先写草稿，再发布需求 →</router-link>
+      <p>新建文档或选择模板，使用 / 菜单插入表格、图形和白板。草稿默认私有，分享时按账号授予权限。划词后打开评审或 AI，确认后再采纳建议。</p>
+      <p>文档仅在线保存。看到「已保存」后再关闭页面；连接中断时暂停编辑，请保持页面打开，等待服务器确认保存。</p>
+      <p>在「交付」中发布到工作台并检查门禁。旧需求可从「原始需求智能文档 → 协作文档」打开。草稿自动保存不会改动已发布的需求；已冻结版本请通过变更申请调整。</p>
+    </section>
+    <section class="dh-card text-[13px] leading-6">
+      <h2 class="text-[16px] font-semibold mb-2">工作视角</h2>
+      <p>在工作区或文档目录打开「工作视角」，勾选一个或多个岗位，设置主视角后点击「应用视角」。主视角决定需求标题的打开位置，其他岗位的常用入口、关注阶段和 AI 建议也会合并展示。设置不会改变账号权限。</p>
+      <p>取消最后一个岗位即恢复全部功能。默认记住上次组合；可以固定本次组合，或保留原固定组合并临时切换。偏好按账号保存，刷新时生效。未应用的修改在取消、关闭或按 Esc 后丢弃。</p>
+      <p>如果提示偏好冲突，可采用已保存设置，或核对后只重提本次更改。保存失败时视角仅在本页生效，不影响业务操作。</p>
+    </section>
     <!-- Quick Start 4-Step Visual Flow -->
-    <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
       <router-link to="/workspace" class="dh-card dh-card--interactive p-4 flex flex-col gap-1.5">
         <span class="mono text-[11px] font-semibold" style="color: var(--accent)">STEP 01</span>
         <span class="font-semibold text-[14px]">登记 Git 仓库</span>
@@ -45,7 +53,7 @@
     </div>
 
     <!-- Full Markdown Guide Content -->
-    <div class="dh-card p-7">
+    <div class="dh-card min-w-0">
       <MarkdownView :content="guideMarkdown" />
     </div>
   </div>
@@ -83,8 +91,8 @@ const guideMarkdown = `## 一、DevHub 适合什么场景？
 
 | 方式 | 适用人群 | 操作步骤 |
 |---|---|---|
-| **方式 A：IDE / Agent + MCP** | 研发 / 架构师（复用本地 IDE 订阅，零额外 API 费用） | 1. 在 **「PAT & MCP」** 签发带 \`read + write\` 权限的 PAT，一键复制 MCP JSON 配入 Claude / Cursor / Antigravity<br>2. 在左侧栏一键复制当前需求指令（如 \`devhub audit REQ-001\`）发给 AI 即可自动读 PRD 与代码并回填澄清条目 |
-| **方式 B：Web 内置 AI 审阅（SSE 实时流）** | 产品经理 / 业务方（零 IDE 门槛，浏览器点按钮即跑） | 1. 在 **「PAT & MCP」** 顶部填入任意 OpenAI 兼容模型（DeepSeek / 通义千问 / OpenAI / Ollama）的 \`Base URL + Model + API Key\` 并启用<br>2. 在 **「需求文档 (PRD)」** 顶栏像 GitHub 一样选择 **目标仓库 + 基准分支（如 \`dev\` / \`release/v2.0\`）**<br>3. 点击 **「AI 分析生成澄清」**，弹窗实时推送 AI 正在读取的源码文件并自动落库 |
+| **方式 A：IDE / Agent + MCP** | 研发 / 架构师（复用本地 IDE 订阅，零额外 API 费用） | 1. 在 **「AI 与访问令牌」** 签发带 \`read + write\` 权限的 PAT，一键复制 MCP JSON 配入 Claude / Cursor / Antigravity<br>2. 在左侧栏一键复制当前需求指令（如 \`devhub audit REQ-001\`）发给 AI 即可自动读 PRD 与代码并回填澄清条目 |
+| **方式 B：Web 内置 AI 审阅（SSE 实时流）** | 产品经理 / 业务方（零 IDE 门槛，浏览器点按钮即跑） | 1. 在 **「AI 与访问令牌」** 顶部填入任意 OpenAI 兼容模型（DeepSeek / 通义千问 / OpenAI / Ollama）的 \`Base URL + Model + API Key\` 并启用<br>2. 在 **「需求文档 (PRD)」** 顶栏像 GitHub 一样选择 **目标仓库 + 基准分支（如 \`dev\` / \`release/v2.0\`）**<br>3. 点击 **「AI 分析生成澄清」**，弹窗实时推送 AI 正在读取的源码文件并自动落库 |
 
 ### 第 4 步：澄清工作台高效拍板
 进入 **「澄清工作台」**：
@@ -138,7 +146,15 @@ devhub-cli mcp --print-config --format cursor
 
 ## 四、外观与后台入口提示
 
-- **双风格切换**：左侧边栏底部可随时切换 **「现代」（Linear / 飞书风）** 与 **「极简」（spec-clarify 黑白瑞士网格风）**，并独立切换浅色 / 深色 / 跟随系统；
+- **外观设置**：在导航底部或文档空间打开调色板，选择石墨靛蓝、海洋蓝、森林绿或黑白灰。明暗可选跟随系统、浅色和深色。紧凑模式缩减列表与控件间距，不改变正文大小。偏好保存在当前浏览器。
 - **系统后台管理**：左下角齿轮图标可新开独立管理后台（\`:13001\`），用于管理用户账号、角色权限与审计日志。
 `;
 </script>
+<style scoped>
+.guide { padding:var(--page-pad); overflow-wrap:anywhere; }
+.guide :deep(.dh-prose h2:first-child) { margin-top:0; }
+.guide :deep(.dh-prose hr) { border-color:var(--rule); margin:24px 0; }
+.guide :deep(.dh-prose th) { white-space:nowrap; }
+.guide :deep(.dh-prose td) { min-width:110px; vertical-align:top; }
+.guide :deep(.dh-prose td:last-child) { min-width:240px; }
+</style>

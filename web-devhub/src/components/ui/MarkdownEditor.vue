@@ -80,7 +80,7 @@
         style="background: var(--surface-0)"
         :style="{ maxHeight: `${Math.max(minHeight + 120, 420)}px` }"
       >
-        <MarkdownView v-if="modelValue?.trim()" :content="modelValue" />
+        <MarkdownView v-if="modelValue?.trim()" :content="modelValue" :req-id="reqId" />
         <div v-else class="text-[12.5px] py-6 text-center" style="color: var(--ink-4)">
           右侧将实时渲染 Markdown 效果（支持标题、列表、表格、代码块高亮）
         </div>
@@ -97,6 +97,7 @@ import MarkdownView from './MarkdownView.vue';
 const props = withDefaults(
   defineProps<{
     modelValue: string;
+    reqId?: string;
     placeholder?: string;
     minHeight?: number;
     showTemplate?: boolean;

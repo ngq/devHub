@@ -486,7 +486,7 @@ export const authApi = {
       { username, password },
       true,
     ),
-  me: () => http.get<UserInfo>('/auth/me'),
+  me: () => http.get<UserInfo>('/auth/current'),
 };
 
 export const devhubApi = {

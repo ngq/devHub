@@ -3,12 +3,36 @@ package clarify
 import (
 	"archive/zip"
 	"bytes"
-	"os"
-	"path/filepath"
+	"context"
+	"github.com/ngq/admin-platform/internal/pkg/docstorage"
+	"gorm.io/gorm"
 	"strings"
 	"testing"
 )
 
+func assetFixture(t *testing.T) *gorm.DB {
+	t.Helper()
+	for _, key := range []string{"REGION", "ENDPOINT", "BUCKET", "SECURITY_TOKEN", "ACCESS_KEY_ID", "ACCESS_KEY_SECRET"} {
+		t.Setenv("DEVHUB_OSS_"+key, "")
+	}
+	t.Setenv("DEVHUB_DOC_ASSETS_DIR", t.TempDir())
+	_, db := newTestClarifyService(t)
+	if err := db.Exec("CREATE TABLE dh_req_asset (req_id TEXT,rel_path TEXT,driver TEXT,object_key TEXT,size INTEGER,content_type TEXT,PRIMARY KEY(req_id,rel_path))").Error; err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+func expectAsset(t *testing.T, db *gorm.DB, reqID, rel, content string) {
+	t.Helper()
+	var ref reqAsset
+	if err := db.Table("dh_req_asset").Where("req_id=? AND rel_path=?", reqID, rel).Take(&ref).Error; err != nil {
+		t.Fatal(err)
+	}
+	data, err := docstorage.Read(context.Background(), ref.Driver, ref.ObjectKey)
+	if err != nil || ref.Driver != "local" || string(data) != content {
+		t.Fatalf("incorrect image data at %s: %v", rel, err)
+	}
+}
 func TestSanitizeRelAssetPath_BlocksTraversal(t *testing.T) {
 	bad := []string{"", "../etc/passwd", "a/../../secret.png", "__MACOSX/foo.png", ".DS_Store"}
 	for _, b := range bad {
@@ -43,8 +67,8 @@ func TestImportZipArchive_ExtractsMarkdownAndRelativeImages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tmpDir := t.TempDir()
-	res, err := ImportZipArchive(tmpDir, "req_test_01", buf.Bytes())
+	db := assetFixture(t)
+	res, err := importZipArchive(context.Background(), db, "req_test_01", buf.Bytes())
 	if err != nil {
 		t.Fatalf("ImportZipArchive failed: %v", err)
 	}
@@ -57,10 +81,7 @@ func TestImportZipArchive_ExtractsMarkdownAndRelativeImages(t *testing.T) {
 	if res.Assets[0].RelPath != "图片和附件/image 16.png" {
 		t.Fatalf("unexpected rel_path: %q", res.Assets[0].RelPath)
 	}
-	expectedOnDisk := filepath.Join(tmpDir, "req_test_01", "图片和附件", "image 16.png")
-	if _, err := os.Stat(expectedOnDisk); err != nil {
-		t.Fatalf("expected file on disk at %s: %v", expectedOnDisk, err)
-	}
+	expectAsset(t, db, "req_test_01", "图片和附件/image 16.png", "\x89PNG\r\n\x1a\nfake-png-bytes")
 }
 
 func TestImportZipArchive_DecodesWindowsGBKFilenames(t *testing.T) {
@@ -79,8 +100,7 @@ func TestImportZipArchive_DecodesWindowsGBKFilenames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tmpDir := t.TempDir()
-	res, err := ImportZipArchive(tmpDir, "req_gbk_01", buf.Bytes())
+	res, err := importZipArchive(context.Background(), assetFixture(t), "req_gbk_01", buf.Bytes())
 	if err != nil {
 		t.Fatalf("ImportZipArchive GBK failed: %v", err)
 	}

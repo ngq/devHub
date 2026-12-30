@@ -10,18 +10,19 @@ import (
 	"github.com/ngq/admin-platform/internal/module/artifact"
 	"github.com/ngq/admin-platform/internal/module/audit"
 	"github.com/ngq/admin-platform/internal/module/clarify"
+	"github.com/ngq/admin-platform/internal/module/document"
 	"github.com/ngq/admin-platform/internal/module/iam"
 	"github.com/ngq/admin-platform/internal/module/mcpserver"
 	"github.com/ngq/admin-platform/internal/module/setup"
 	"github.com/ngq/admin-platform/internal/module/system"
 	"github.com/ngq/admin-platform/internal/module/workspace"
 	"github.com/ngq/admin-platform/internal/router"
-	"github.com/ngq/gorp/framework/bootstrap"
+	"github.com/ngq/gorp"
 )
 
 // Injectors from wire.go:
 
-func initApp(rt *bootstrap.HTTPServiceRuntime) *AppContainer {
+func initApp(rt *gorp.HTTPRuntime) *AppContainer {
 	data := provideDataInfra(rt)
 	options := provideSetupOptions(rt)
 	service := setup.NewService(options)
@@ -52,7 +53,10 @@ func initApp(rt *bootstrap.HTTPServiceRuntime) *AppContainer {
 	apiHandler := iam.NewAPIHandler(apiStore)
 	patStore := iam.NewPATStore(data)
 	patHandler := iam.NewPATHandler(patStore)
-	iamRoutes := router.NewIAMRoutes(authHandler, userHandler, departmentHandler, roleHandler, menuHandler, buttonHandler, apiHandler, patHandler)
+	perspectiveStore := iam.NewPerspectiveStore(data)
+	perspectiveService := iam.NewPerspectiveService(perspectiveStore)
+	perspectiveHandler := iam.NewPerspectiveHandler(perspectiveService)
+	iamRoutes := router.NewIAMRoutes(authHandler, userHandler, departmentHandler, roleHandler, menuHandler, buttonHandler, apiHandler, patHandler, perspectiveHandler)
 	paramHandler := system.NewParamHandler(paramStore)
 	systemQuery := system.NewSystemQuery(data)
 	systemHandler := system.NewSystemHandler(systemQuery)
@@ -71,14 +75,16 @@ func initApp(rt *bootstrap.HTTPServiceRuntime) *AppContainer {
 	clarifyService := clarify.NewService(clarifyStore)
 	clarifyHandler := clarify.NewHandler(clarifyService)
 	clarifyRoutes := router.NewClarifyRoutes(clarifyHandler)
+	documentHandler := document.NewHandler(data)
+	documentRoutes := router.NewDocumentRoutes(documentHandler, clarifyHandler)
 	artifactStore := artifact.NewStore(data)
 	artifactService := artifact.NewService(artifactStore)
 	artifactHandler := artifact.NewHandler(artifactService)
 	artifactRoutes := router.NewArtifactRoutes(artifactHandler)
-	mcpEngine := mcpserver.NewEngine(data, workspaceService, clarifyService, artifactService)
-	mcpServerHandler := mcpserver.NewHandler(mcpEngine)
-	mcpServerRoutes := router.NewMCPServerRoutes(mcpServerHandler)
-	routeRegistry := router.NewRouteRegistry(setupRoutes, iamRoutes, systemRoutes, auditRoutes, workspaceRoutes, clarifyRoutes, artifactRoutes, mcpServerRoutes)
+	engine := mcpserver.NewEngine(data, workspaceService, clarifyService, artifactService)
+	mcpserverHandler := mcpserver.NewHandler(engine)
+	mcpServerRoutes := router.NewMCPServerRoutes(mcpserverHandler)
+	routeRegistry := router.NewRouteRegistry(setupRoutes, iamRoutes, systemRoutes, auditRoutes, workspaceRoutes, clarifyRoutes, documentRoutes, artifactRoutes, mcpServerRoutes)
 	appContainer := newAppContainer(data, routeRegistry, roleService, tokenBlacklistStore, operationLogStore, patStore)
 	return appContainer
 }

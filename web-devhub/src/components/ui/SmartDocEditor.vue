@@ -1,7 +1,8 @@
 <template>
   <Teleport to="body" :disabled="!isFullscreen">
     <div
-      class="flex flex-col overflow-hidden"
+      class="smart-doc flex flex-col overflow-hidden"
+      @keydown.esc="isFullscreen = false"
       :class="isFullscreen ? 'fixed inset-0 w-screen h-dvh z-[100]' : 'flex-1 min-h-0'"
       :style="
         isFullscreen || borderless
@@ -9,22 +10,13 @@
           : 'background: var(--surface-0); border: 1px solid var(--rule); border-radius: var(--radius)'
       "
     >
-    <!-- Smart Document Floating Pill Toolbar -->
-    <div class="shrink-0 px-4 pt-3 pb-2 flex justify-center" style="background: var(--surface-0)">
-      <div
-        class="w-full max-w-[860px] flex items-center justify-between flex-wrap gap-1.5 px-2.5 py-1.5"
-        style="
-          background: var(--surface-1);
-          border: 1px solid var(--rule);
-          border-radius: var(--radius);
-          box-shadow: var(--shadow-xs);
-        "
-      >
-      <div v-if="!sourceMode && editor" class="flex items-center flex-wrap gap-0.5">
+    <slot v-if="isFullscreen" name="fullscreen" />
+    <div class="toolbar" :class="{ expanded: showFormats }">
+      <div v-if="!sourceMode && editor" ref="formats" class="formats" role="group" aria-label="正文格式" @keydown.esc="closeFormats">
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('heading', { level: 1 }) }"
+          :aria-pressed="editor.isActive('heading', { level: 1 })"
           title="一级标题 (# )"
           @click="editor.chain().focus().toggleHeading({ level: 1 }).run()"
         >
@@ -33,7 +25,7 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('heading', { level: 2 }) }"
+          :aria-pressed="editor.isActive('heading', { level: 2 })"
           title="二级标题 (## )"
           @click="editor.chain().focus().toggleHeading({ level: 2 }).run()"
         >
@@ -42,7 +34,7 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('heading', { level: 3 }) }"
+          :aria-pressed="editor.isActive('heading', { level: 3 })"
           title="三级标题 (### )"
           @click="editor.chain().focus().toggleHeading({ level: 3 }).run()"
         >
@@ -52,7 +44,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('bold') }"
+          :aria-pressed="editor.isActive('bold')"
+          aria-label="加粗"
           title="加粗 (⌘B)"
           @click="editor.chain().focus().toggleBold().run()"
         >
@@ -61,7 +54,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('italic') }"
+          :aria-pressed="editor.isActive('italic')"
+          aria-label="斜体"
           title="斜体 (⌘I)"
           @click="editor.chain().focus().toggleItalic().run()"
         >
@@ -70,7 +64,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('strike') }"
+          :aria-pressed="editor.isActive('strike')"
+          aria-label="删除线"
           title="删除线"
           @click="editor.chain().focus().toggleStrike().run()"
         >
@@ -80,7 +75,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('bulletList') }"
+          :aria-pressed="editor.isActive('bulletList')"
+          aria-label="无序列表"
           title="无序列表 (- )"
           @click="editor.chain().focus().toggleBulletList().run()"
         >
@@ -89,7 +85,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('orderedList') }"
+          :aria-pressed="editor.isActive('orderedList')"
+          aria-label="有序列表"
           title="有序列表 (1. )"
           @click="editor.chain().focus().toggleOrderedList().run()"
         >
@@ -98,7 +95,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('taskList') }"
+          :aria-pressed="editor.isActive('taskList')"
+          aria-label="任务清单"
           title="任务清单 / AC 勾选 (- [ ] )"
           @click="editor.chain().focus().toggleTaskList().run()"
         >
@@ -108,7 +106,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('blockquote') }"
+          :aria-pressed="editor.isActive('blockquote')"
+          aria-label="引用"
           title="引用 (> )"
           @click="editor.chain().focus().toggleBlockquote().run()"
         >
@@ -117,7 +116,8 @@
         <button
           type="button"
           class="tool-btn"
-          :class="{ 'is-on': editor.isActive('codeBlock') }"
+          :aria-pressed="editor.isActive('codeBlock')"
+          aria-label="代码块"
           title="代码块 (```)"
           @click="editor.chain().focus().toggleCodeBlock().run()"
         >
@@ -127,24 +127,23 @@
           type="button"
           class="tool-btn"
           title="插入 3×3 表格"
+          aria-label="插入 3×3 表格"
           @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()"
         >
           <TableIcon :size="14" />
         </button>
         <span class="tool-sep" />
-        <label
-          v-if="!sourceMode && editor"
-          class="tool-btn cursor-pointer"
-          :title="uploadingImg ? '上传图片中…' : '插入图片（也支持 Ctrl+V 直接粘贴截图或拖拽图片）'"
-        >
+        <button type="button" class="tool-btn" :disabled="!reqId || uploadingImg" aria-label="插入图片"
+          :title="reqId ? '插入图片，也可直接粘贴或拖入图片' : '创建需求后可上传图片'" @click="imagePicker?.click()">
           <ImagePlus :size="14" />
-          <input type="file" accept="image/*" multiple class="hidden" @change="onImagePick" />
-        </label>
-        <span v-if="!sourceMode && editor" class="tool-sep" />
+        </button>
+        <input ref="imagePicker" type="file" accept="image/*" multiple hidden @change="onImagePick" />
+        <span class="tool-sep" />
         <button
           type="button"
           class="tool-btn"
           title="撤销 (⌘Z)"
+          aria-label="撤销"
           @click="editor.chain().focus().undo().run()"
         >
           <Undo2 :size="14" />
@@ -153,85 +152,56 @@
           type="button"
           class="tool-btn"
           title="重做 (⌘⇧Z)"
+          aria-label="重做"
           @click="editor.chain().focus().redo().run()"
         >
           <Redo2 :size="14" />
         </button>
       </div>
-      <div v-else class="text-[12px] mono px-1" style="color: var(--ink-3)">
-        Markdown 源码模式
-      </div>
-
-      <div class="flex items-center gap-1">
-        <button
-          v-if="showTemplate"
-          type="button"
-          class="dh-btn dh-btn--ghost dh-btn--sm"
-          title="插入中大型需求 PRD 标准模板"
-          @click="insertTemplate"
-        >
-          <FilePlus2 :size="13" />
-          <span>PRD 模板</span>
+      <div class="tools" role="group" aria-label="文档工具">
+        <button v-if="!sourceMode" ref="formatToggle" type="button" class="dh-btn dh-btn--ghost dh-btn--sm format-toggle" :aria-expanded="showFormats" @click="toggleFormats">
+          <Type :size="15" />格式
         </button>
-        <label
-          class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer"
-          :title="reqId || allowArchiveImport ? '支持导入 Markdown (.md)、Word (.docx 含表格图片) 或导出压缩包 (.zip 含图片目录)' : '导入本地 .md 文件'"
-        >
-          <Upload :size="13" />
-          <span>{{ uploadingImg ? '导入中…' : reqId || allowArchiveImport ? '导入 .md / .zip / .docx' : '导入 .md' }}</span>
-          <input
-            type="file"
-            :accept="reqId || allowArchiveImport ? '.md,.markdown,.txt,.zip,.docx' : '.md,.markdown,.txt'"
-            class="hidden"
-            @change="onFileImport"
-          />
-        </label>
-        <label
-          v-if="reqId"
-          class="dh-btn dh-btn--ghost dh-btn--sm cursor-pointer"
-          title="批量上传本地图片文件夹（如 图片和附件/），保留相对路径自动匹配文档内图片"
-        >
-          <FolderUp :size="13" />
-          <span>传图片目录</span>
-          <input type="file" multiple webkitdirectory class="hidden" @change="onFolderUpload" />
-        </label>
-        <button
-          type="button"
-          class="dh-btn dh-btn--ghost dh-btn--sm"
-          :class="{ 'is-on': sourceMode }"
-          title="切换 所见即所得智能文档 / Markdown 源码"
-          @click="toggleSourceMode"
-        >
-          <FileCode2 :size="13" />
-          <span>{{ sourceMode ? '返回智能文档' : '源码' }}</span>
+        <button v-if="showTemplate" type="button" class="dh-btn dh-btn--ghost dh-btn--sm" title="插入 PRD 模板" @click="insertTemplate">
+          <FilePlus2 :size="15" />模板
         </button>
-        <button
-          v-if="allowFullscreen"
-          type="button"
-          class="dh-btn dh-btn--ghost dh-btn--sm"
-          :title="isFullscreen ? '退出全屏' : '全屏写作'"
-          @click="isFullscreen = !isFullscreen"
-        >
-          <Minimize2 v-if="isFullscreen" :size="14" />
-          <Maximize2 v-else :size="14" />
+        <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" :disabled="uploadingImg"
+          :title="reqId || allowArchiveImport ? '导入 Markdown、Word (.docx) 或 ZIP（含图片目录）' : '导入 Markdown 文件'"
+          @click="filePicker?.click()">
+          <Upload :size="15" />{{ uploadingImg ? '处理中…' : '导入' }}
         </button>
-      </div>
+        <input ref="filePicker" type="file" :accept="reqId || allowArchiveImport ? '.md,.markdown,.txt,.zip,.docx' : '.md,.markdown,.txt'" hidden @change="onFileImport" />
+        <button v-if="reqId" type="button" class="dh-btn dh-btn--ghost dh-btn--sm" :disabled="uploadingImg" aria-label="上传图片目录"
+          title="批量上传图片目录，保留相对路径匹配文档内图片" @click="folderPicker?.click()">
+          <FolderUp :size="15" /><span class="tool-label">图片目录</span>
+        </button>
+        <input v-if="reqId" ref="folderPicker" type="file" multiple webkitdirectory hidden @change="onFolderUpload" />
+        <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" :aria-pressed="sourceMode" aria-label="Markdown 源码"
+          :title="sourceMode ? '返回可视化编辑' : '编辑 Markdown 源码'" @click="toggleSourceMode">
+          <FileCode2 :size="15" /><span class="tool-label">{{ sourceMode ? '返回正文' : '源码' }}</span>
+        </button>
+        <button v-if="allowFullscreen" type="button" class="dh-btn dh-btn--ghost dh-btn--sm" :title="isFullscreen ? '退出全屏' : '全屏写作'"
+          :aria-label="isFullscreen ? '退出全屏' : '全屏写作'" @click="isFullscreen = !isFullscreen">
+          <Minimize2 v-if="isFullscreen" :size="15" />
+          <Maximize2 v-else :size="15" />
+        </button>
       </div>
     </div>
 
-    <!-- Centered Smart Document Canvas (Notion / Feishu style) -->
-    <div ref="scrollContainerRef" class="flex-1 min-h-0 overflow-y-auto" :style="isFullscreen ? undefined : { minHeight: `${minHeight}px` }">
+    <div ref="scrollContainerRef" class="flex-1 min-h-0 overflow-y-auto">
       <textarea
         v-if="sourceMode"
         :value="modelValue"
-        class="w-full h-full min-h-[360px] p-6 mono text-[13px] leading-relaxed outline-none resize-none"
+        class="source w-full h-full mono text-[14px] leading-relaxed resize-none"
+        aria-label="Markdown 源码"
         style="background: var(--surface-0); color: var(--ink); border: none"
         @input="onSourceInput"
       />
       <div
         v-else
-        class="mx-auto px-8 py-6 cursor-text min-h-full"
-        :class="centered || isFullscreen ? 'max-w-[860px]' : 'w-full'"
+        class="canvas mx-auto cursor-text"
+        :class="centered || isFullscreen ? 'max-w-[904px]' : 'w-full'"
+        :style="{ minHeight: `max(100%, ${minHeight}px)` }"
         @click="editor?.chain().focus().run()"
       >
         <EditorContent :editor="editor" />
@@ -242,17 +212,17 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { EditorContent, useEditor } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
-import { Table } from '@tiptap/extension-table';
+import { DocumentTable, DocumentBreak } from '@/components/docs/editorTable';
 import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
-import Image from '@tiptap/extension-image';
+import { DocumentImage } from '@/components/docs/editorLayouts';
 import { Markdown } from 'tiptap-markdown';
 import { devhubApi } from '@/api/devhub';
 import { useAppStore } from '@/stores/app';
@@ -274,6 +244,7 @@ import {
   Redo2,
   Strikethrough,
   Table as TableIcon,
+  Type,
   Undo2,
   Upload,
 } from 'lucide-vue-next';
@@ -292,7 +263,7 @@ const props = withDefaults(
   }>(),
   {
     allowArchiveImport: false,
-    placeholder: '像飞书文档 / Notion 一样直接输入内容，支持 # 标题、- 列表、- [ ] 验收清单、> 引用、Ctrl+V 粘贴截图…',
+    placeholder: '输入正文，或从工具栏导入文档。使用 # 添加标题，- 添加列表。',
     minHeight: 360,
     showTemplate: false,
     centered: true,
@@ -310,6 +281,12 @@ const emit = defineEmits<{
 
 const app = useAppStore();
 const sourceMode = ref(false);
+const showFormats = ref(false);
+const formats = ref<HTMLElement | null>(null);
+const formatToggle = ref<HTMLButtonElement | null>(null);
+const imagePicker = ref<HTMLInputElement | null>(null);
+const filePicker = ref<HTMLInputElement | null>(null);
+const folderPicker = ref<HTMLInputElement | null>(null);
 const isFullscreen = ref(false);
 const uploadingImg = ref(false);
 const scrollContainerRef = ref<HTMLElement | null>(null);
@@ -352,7 +329,7 @@ function scrollToHeading(index: number) {
   const headings = scrollContainerRef.value.querySelectorAll<HTMLElement>('.tiptap h1, .tiptap h2, .tiptap h3');
   const target = headings[index];
   if (!target) return;
-  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
   target.style.transition = 'background-color 300ms ease';
   target.style.backgroundColor = 'var(--accent-soft)';
   setTimeout(() => {
@@ -365,15 +342,16 @@ defineExpose({ scrollToHeading });
 const editor = useEditor({
   content: rewriteMarkdownAssetUrls(props.modelValue || '', props.reqId),
   extensions: [
-    StarterKit,
+    StarterKit.configure({ hardBreak: false }),
+    DocumentBreak,
     Placeholder.configure({ placeholder: props.placeholder }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: true }),
+    DocumentTable.configure({ resizable: true }),
     TableRow,
     TableHeader,
     TableCell,
-    Image.configure({ inline: false, allowBase64: true }),
+    DocumentImage,
     Markdown.configure({
       html: false,
       transformPastedText: true,
@@ -381,6 +359,7 @@ const editor = useEditor({
     }),
   ],
   editorProps: {
+    attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': '文档正文' },
     handlePaste(_view, event) {
       const items = Array.from(event.clipboardData?.items || []);
       const files: File[] = [];
@@ -428,6 +407,21 @@ watch(
 onBeforeUnmount(() => {
   editor.value?.destroy();
 });
+
+async function toggleFormats(event: MouseEvent) {
+  showFormats.value = !showFormats.value;
+  if (showFormats.value && event.detail === 0) {
+    await nextTick();
+    formats.value?.querySelector('button')?.focus();
+  }
+}
+
+function closeFormats(event: KeyboardEvent) {
+  if (!formatToggle.value?.offsetWidth) return;
+  event.stopPropagation();
+  showFormats.value = false;
+  formatToggle.value.focus();
+}
 
 function toggleSourceMode() {
   if (sourceMode.value && editor.value) {
@@ -557,7 +551,13 @@ async function onFileImport(e: Event) {
     return;
   }
 
-  const text = await file.text();
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    app.notify('读取文档失败，请重新选择文件', 'danger');
+    return;
+  }
   lastEmitted = text;
   emit('update:modelValue', text);
   const firstHeading = text.match(/^#\s+(.+)$/m)?.[1]?.replace(/\\([._-])/g, '$1').trim();
@@ -572,12 +572,23 @@ async function onFileImport(e: Event) {
 </script>
 
 <style scoped>
+.smart-doc { container-type: inline-size; min-width: 0; }
+.toolbar, .formats, .tools { display: flex; align-items: center; }
+.toolbar { width: 100%; flex-shrink: 0; justify-content: center; padding: 4px; gap: 8px; border-block: 1px solid var(--rule); background: var(--surface-1); }
+.formats, .tools { gap: 2px; }
+.tools { flex-wrap: wrap; justify-content: center; }
+.tools button { padding-inline: 8px; min-width: var(--control-height); }
+.tools .format-toggle { display: none; }
+.canvas, .source { padding: 16px var(--page-pad) max(32px, env(safe-area-inset-bottom)); }
+.canvas :deep(.tiptap) { font-size: 16px; line-height: 1.85; overflow-wrap: anywhere; }
+.canvas :deep(.tableWrapper) { max-width: 100%; overflow-x: auto; }
+.canvas :deep(pre) { overflow-x: auto; }
 .tool-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  height: 26px;
+  min-width: max(30px, calc(var(--control-height) - 4px));
+  height: max(30px, calc(var(--control-height) - 4px));
   padding: 0 6px;
   border: none;
   border-radius: var(--radius-sm);
@@ -588,19 +599,33 @@ async function onFileImport(e: Event) {
   cursor: pointer;
   transition: background var(--motion), color var(--motion);
 }
-.tool-btn:hover {
+.tool-btn:disabled { opacity: .5; cursor: not-allowed; }
+.tool-btn:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--ink);
 }
-.tool-btn.is-on,
-.is-on {
-  background: var(--accent-soft) !important;
-  color: var(--accent) !important;
+.toolbar button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .tool-sep {
   width: 1px;
   height: 14px;
   background: var(--rule);
   margin: 0 4px;
+}
+@container (max-width: 1100px) {
+  .toolbar { flex-direction: column-reverse; gap: 0; }
+  .tools .format-toggle { display: inline-flex; }
+  .formats { display: none; width: 100%; overflow-x: auto; padding: 4px; justify-content: safe center; }
+  .formats > * { flex-shrink: 0; }
+  .expanded .formats { display: flex; }
+}
+@container (max-width: 520px) {
+  .tools .tool-label { display: none; }
+  .tools button { padding-inline: 6px; gap: 4px; }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .tools button, .tool-btn { min-width: 44px; min-height: 44px; }
 }
 </style>
