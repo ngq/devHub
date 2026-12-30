@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ngq/admin-platform/internal/pkg/contenthash"
 	pkgerr "github.com/ngq/admin-platform/internal/pkg/errors"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // CurrentSkillVersion 当前 DevHub 审阅规则基线版本号（升级时自动触发旧批次「建议复审」）。
@@ -190,6 +192,9 @@ func computePRDHashFromBlocks(blocks []specBlockRow) string {
 	})
 	parts := make([]string, 0, len(sorted))
 	for _, b := range sorted {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(b.Anchor)), "ac.") {
+			continue
+		}
 		if strings.TrimSpace(b.ContentMD) == "" {
 			continue
 		}
@@ -525,7 +530,7 @@ func computeReviewBatchStats(batch model.ReviewBatch, candidates []model.ReviewC
 		}
 	}
 	stats.Unchecked = len(parseJSONStringArray(batch.UncheckedSources))
-	stats.OriginalTotal = stats.Keep + stats.Revise + stats.Dismiss + stats.ReviewNeeded + stats.Unchecked
+	stats.OriginalTotal = stats.Keep + stats.Revise + stats.Dismiss + stats.ReviewNeeded
 	return stats
 }
 
@@ -662,24 +667,36 @@ func (s *Service) SaveReviewBatch(ctx context.Context, reqID string, in SaveRevi
 	}
 	db := s.store.data.DB(ctx)
 
+	rawInput, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	inputDigest := sha256Hex(string(rawInput))
+	replay := func(existing model.ReviewBatch) (*SaveReviewBatchResult, error) {
+		var summary struct {
+			InputDigest string `json:"input_digest"`
+		}
+		if err := json.Unmarshal(existing.Summary, &summary); err != nil {
+			return nil, err
+		}
+		if summary.InputDigest != "" && summary.InputDigest != inputDigest {
+			return nil, pkgerr.Conflict("幂等键已用于不同的复审内容")
+		}
+		var cands []model.ReviewCandidate
+		if err := db.Where("batch_id = ?", existing.ID).Order("created_at ASC, id ASC").Find(&cands).Error; err != nil {
+			return nil, err
+		}
+		return &SaveReviewBatchResult{Batch: existing, Candidates: cands, Stats: computeReviewBatchStats(existing, cands), IdempotentReplay: true}, nil
+	}
 	idempKey := strings.TrimSpace(in.IdempotencyKey)
 	if idempKey != "" {
 		var existing model.ReviewBatch
 		if err := db.Where("req_id = ? AND idempotency_key = ?", reqObj.ID, idempKey).First(&existing).Error; err == nil {
-			var cands []model.ReviewCandidate
-			_ = db.Where("batch_id = ?", existing.ID).Order("created_at ASC, id ASC").Find(&cands).Error
-			if cands == nil {
-				cands = make([]model.ReviewCandidate, 0)
-			}
-			return &SaveReviewBatchResult{
-				Batch:            existing,
-				Candidates:       cands,
-				Stats:            computeReviewBatchStats(existing, cands),
-				IdempotentReplay: true,
-			}, nil
+			return replay(existing)
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
 		}
 	}
-
 	// 校验所有候选条目
 	for i, c := range in.Candidates {
 		tt := strings.ToLower(strings.TrimSpace(c.TargetType))
@@ -701,6 +718,9 @@ func (s *Service) SaveReviewBatch(ctx context.Context, reqID string, in SaveRevi
 	baseline := s.store.computeBaselineForReq(ctx, reqObj, latestBatch)
 
 	prdHash := strings.TrimSpace(in.PRDHash)
+	if prdHash != "" && prdHash != baseline.PRDHash {
+		return nil, pkgerr.Conflict("原文已变更，请重新复审")
+	}
 	if prdHash == "" {
 		prdHash = baseline.PRDHash
 	}
@@ -767,7 +787,7 @@ func (s *Service) SaveReviewBatch(ctx context.Context, reqID string, in SaveRevi
 		targetID := strings.TrimSpace(ci.TargetID)
 		targetCode := strings.TrimSpace(ci.TargetCode)
 		beforeSnap := ensureJSONObject(ci.BeforeSnapshot)
-		if isEmptyJSONObject(beforeSnap) && act != model.CandidateActionAdd {
+		if act != model.CandidateActionAdd {
 			resolvedID, resolvedCode, snap := s.store.buildBeforeSnapshot(ctx, reqObj.ID, tt, targetID, targetCode)
 			if targetID == "" && resolvedID != "" {
 				targetID = resolvedID
@@ -805,7 +825,10 @@ func (s *Service) SaveReviewBatch(ctx context.Context, reqID string, in SaveRevi
 	}
 
 	stats := computeReviewBatchStats(batch, candidates)
-	summaryRaw, _ := json.Marshal(stats)
+	summaryRaw, _ := json.Marshal(struct {
+		ReviewBatchStats
+		InputDigest string `json:"input_digest"`
+	}{stats, inputDigest})
 	batch.Summary = json.RawMessage(summaryRaw)
 
 	err = db.Transaction(func(tx *gorm.DB) error {
@@ -824,14 +847,7 @@ func (s *Service) SaveReviewBatch(ctx context.Context, reqID string, in SaveRevi
 		if idempKey != "" {
 			var existing model.ReviewBatch
 			if qErr := db.Where("req_id = ? AND idempotency_key = ?", reqObj.ID, idempKey).First(&existing).Error; qErr == nil {
-				var cands []model.ReviewCandidate
-				_ = db.Where("batch_id = ?", existing.ID).Order("created_at ASC, id ASC").Find(&cands).Error
-				return &SaveReviewBatchResult{
-					Batch:            existing,
-					Candidates:       cands,
-					Stats:            computeReviewBatchStats(existing, cands),
-					IdempotentReplay: true,
-				}, nil
+				return replay(existing)
 			}
 		}
 		return nil, pkgerr.InternalError(fmt.Sprintf("保存复审批次失败: %v", err))
@@ -959,16 +975,16 @@ func (s *Store) buildBeforeSnapshot(ctx context.Context, reqID, targetType, targ
 		var blk model.Block
 		var err error
 		if targetID != "" {
-			err = db.Where("id = ?", targetID).First(&blk).Error
+			err = db.Where("id = ? AND artifact_id IN (?) AND anchor LIKE ?", targetID, db.Model(&model.Artifact{}).Select("id").Where("req_id = ? AND kind = ?", reqID, "req_spec"), "ac.%").First(&blk).Error
 		} else if targetCode != "" {
 			anchor := normalizeACAnchor(targetCode)
 			err = db.Raw(`
 				SELECT b.*
 				FROM dh_block b
 				JOIN dh_artifact a ON a.id = b.artifact_id
-				WHERE a.req_id = ? AND a.kind = 'req_spec' AND (b.anchor = ? OR b.anchor = ?)
+				WHERE a.req_id = ? AND a.kind = 'req_spec' AND b.anchor = ?
 				LIMIT 1
-			`, reqID, targetCode, anchor).Scan(&blk).Error
+			`, reqID, anchor).Scan(&blk).Error
 			if err == nil && blk.ID == "" {
 				err = gorm.ErrRecordNotFound
 			}
@@ -1046,15 +1062,33 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 		return nil, pkgerr.BadRequest("candidate_ids 不能为空，请至少勾选一条复审候选")
 	}
 
+	var result *MergeReviewBatchResult
+	err := s.store.data.DB(ctx).Transaction(func(tx *gorm.DB) error {
+		scoped := NewService(NewStore(s.store.data.WithTx(tx)))
+		var err error
+		result, err = scoped.mergeLocked(ctx, batchID, orderedIDs, idempotencyKey, actorID, actorRole)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Service) mergeLocked(ctx context.Context, batchID string, orderedIDs []string, idempotencyKey, actorID, actorRole string) (*MergeReviewBatchResult, error) {
 	db := s.store.data.DB(ctx)
 	var batch model.ReviewBatch
-	if err := db.Where("id = ?", batchID).First(&batch).Error; err != nil {
+	if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", batchID).First(&batch).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, pkgerr.NotFound("复审批次不存在")
 		}
-		return nil, pkgerr.InternalError(fmt.Sprintf("查询复审批次失败: %v", err))
+		return nil, err
 	}
-
+	// Serialize different batches of the same requirement, including receipt replay.
+	var req model.Req
+	if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", batch.ReqID).First(&req).Error; err != nil {
+		return nil, err
+	}
 	reqObj, err := s.store.GetReq(ctx, batch.ReqID)
 	if err != nil {
 		return nil, err
@@ -1062,15 +1096,37 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 
 	idempKey := strings.TrimSpace(idempotencyKey)
 	if idempKey != "" {
-		if rcpt, rErr := s.store.GetIdempotencyReceipt(ctx, batch.ReqID, "reaudit_merge", idempKey); rErr == nil && rcpt != nil {
+		if rcpt, rErr := s.store.GetIdempotencyReceipt(ctx, batch.ReqID, "reaudit_merge", idempKey); rErr != nil {
+			return nil, rErr
+		} else if rcpt != nil {
 			var cached MergeReviewBatchResult
 			if uErr := json.Unmarshal(rcpt.ResponseJSON, &cached); uErr == nil {
+				if cached.Batch.ID != batchID || len(cached.Results) != len(orderedIDs) {
+					return nil, pkgerr.Conflict("幂等键已用于其他合并请求")
+				}
+				for i, id := range orderedIDs {
+					if cached.Results[i].CandidateID != id {
+						return nil, pkgerr.Conflict("幂等键与勾选项不符")
+					}
+				}
 				cached.IdempotentReplay = true
 				return &cached, nil
 			}
+			return nil, pkgerr.InternalError("复审回执无法读取")
 		}
 	}
 
+	var blocks []specBlockRow
+	query := db.Table("dh_block AS b").Select("a.req_id, b.anchor, b.content_md").Joins("JOIN dh_artifact a ON a.id = b.artifact_id").Where("a.req_id = ? AND a.kind = ?", batch.ReqID, "req_spec").Order("b.id")
+	if db.Dialector.Name() == "postgres" {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "b"}})
+	}
+	if err := query.Find(&blocks).Error; err != nil {
+		return nil, err
+	}
+	if batch.ReqVersion != reqObj.Version || batch.PRDHash != computePRDHashFromBlocks(blocks) {
+		return nil, pkgerr.Conflict("需求版本或原文已变更，请重新复审")
+	}
 	var allCandidates []model.ReviewCandidate
 	if err := db.Where("batch_id = ?", batch.ID).Order("created_at ASC, id ASC").Find(&allCandidates).Error; err != nil {
 		return nil, pkgerr.InternalError(fmt.Sprintf("查询复审候选列表失败: %v", err))
@@ -1102,14 +1158,14 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 		}
 
 		// 已合并候选干净跳过
-		if cand.MergeStatus == model.MergeStatusMerged {
+		if cand.MergeStatus != model.MergeStatusPending {
 			results = append(results, MergeCandidateResult{
 				CandidateID: cand.ID,
 				TargetType:  cand.TargetType,
 				Action:      cand.Action,
 				Status:      model.MergeStatusSkipped,
 				TargetID:    cand.MergedTargetID,
-				Message:     "该候选已合并，已跳过",
+				Message:     "该候选已处理，已跳过",
 			})
 			continue
 		}
@@ -1117,9 +1173,11 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 		// 1. 冻结保护：已冻结需求的 entry / acceptance 禁止直接 revise 或 dismiss
 		if frozen &&
 			(cand.TargetType == model.CandidateTargetEntry || cand.TargetType == model.CandidateTargetAcceptance) &&
-			(cand.Action == model.CandidateActionRevise || cand.Action == model.CandidateActionDismiss) {
+			(cand.Action == model.CandidateActionRevise || cand.Action == model.CandidateActionDismiss || cand.Action == model.CandidateActionAdd) {
 			msg := "需求已冻结，修改业务规则请走变更升版流程"
-			s.markCandidateOutcome(ctx, cand, model.MergeStatusConflict, "", msg)
+			if err := s.markCandidateOutcome(ctx, cand, model.MergeStatusConflict, "", msg); err != nil {
+				return nil, err
+			}
 			results = append(results, MergeCandidateResult{
 				CandidateID: cand.ID,
 				TargetType:  cand.TargetType,
@@ -1132,7 +1190,9 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 
 		// 2. expect_rev 乐观锁检查（entry / acceptance）
 		if conflictMsg := s.checkCandidateConflicts(ctx, &batch, cand); conflictMsg != "" {
-			s.markCandidateOutcome(ctx, cand, model.MergeStatusConflict, "", conflictMsg)
+			if err := s.markCandidateOutcome(ctx, cand, model.MergeStatusConflict, "", conflictMsg); err != nil {
+				return nil, err
+			}
 			results = append(results, MergeCandidateResult{
 				CandidateID: cand.ID,
 				TargetType:  cand.TargetType,
@@ -1144,8 +1204,23 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 		}
 
 		// 3. 按 target_type 分发合并
-		status, mergedTargetID, msg := s.dispatchCandidateMerge(ctx, reqObj, cand, actorID, actorRole)
-		s.markCandidateOutcome(ctx, cand, status, mergedTargetID, msg)
+		var status, mergedTargetID, msg string
+		// A rejected candidate may have created intermediate records. Roll back its savepoint only.
+		rejected := errors.New("candidate rejected")
+		err := db.Transaction(func(tx *gorm.DB) error {
+			scoped := NewService(NewStore(s.store.data.WithTx(tx)))
+			status, mergedTargetID, msg = scoped.dispatchCandidateMerge(ctx, reqObj, cand, actorID, actorRole)
+			if status != model.MergeStatusMerged {
+				return rejected
+			}
+			return nil
+		})
+		if err != nil && err != rejected {
+			return nil, err
+		}
+		if err := s.markCandidateOutcome(ctx, cand, status, mergedTargetID, msg); err != nil {
+			return nil, err
+		}
 		if status == model.MergeStatusMerged {
 			anyMerged = true
 		}
@@ -1171,12 +1246,12 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 			hasRemaining = true
 		}
 	}
-	if !hasRemaining && (totalMerged > 0 || len(allCandidates) > 0) {
+	if !hasRemaining && totalMerged > 0 {
 		batch.Status = model.BatchStatusMerged
 	} else if totalMerged > 0 {
 		batch.Status = model.BatchStatusPartial
 	}
-	if anyMerged || totalMerged > 0 {
+	if anyMerged {
 		batch.MergedAt = &now
 		batch.MergedBy = actorID
 	}
@@ -1196,12 +1271,14 @@ func (s *Service) MergeReviewBatch(ctx context.Context, batchID string, candidat
 		Results:    results,
 	}
 	if idempKey != "" {
-		_ = s.store.SaveIdempotencyReceipt(ctx, batch.ReqID, "reaudit_merge", idempKey, actorID, out)
+		if err := s.store.SaveIdempotencyReceipt(ctx, batch.ReqID, "reaudit_merge", idempKey, actorID, out); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
 
-func (s *Service) markCandidateOutcome(ctx context.Context, cand *model.ReviewCandidate, status, mergedTargetID, message string) {
+func (s *Service) markCandidateOutcome(ctx context.Context, cand *model.ReviewCandidate, status, mergedTargetID, message string) error {
 	now := time.Now().UTC()
 	cand.MergeStatus = status
 	if mergedTargetID != "" {
@@ -1209,7 +1286,7 @@ func (s *Service) markCandidateOutcome(ctx context.Context, cand *model.ReviewCa
 	}
 	cand.MergeMessage = message
 	cand.UpdatedAt = now
-	_ = s.store.data.DB(ctx).Model(&model.ReviewCandidate{}).
+	return s.store.data.DB(ctx).Model(&model.ReviewCandidate{}).
 		Where("id = ?", cand.ID).
 		Updates(map[string]any{
 			"merge_status":     cand.MergeStatus,
@@ -1219,40 +1296,119 @@ func (s *Service) markCandidateOutcome(ctx context.Context, cand *model.ReviewCa
 		}).Error
 }
 
+// Non-versioned review targets use the server snapshot, compared under a row lock.
+// An upsert must never turn an "add" suggestion into an update of an existing record.
+func (s *Service) checkSnapshot(ctx context.Context, c *model.ReviewCandidate) string {
+	var payload struct {
+		ID, Code  string
+		SourceKey string `json:"source_key"`
+	}
+	if err := json.Unmarshal(c.AfterPayload, &payload); err != nil {
+		return "候选内容格式错误"
+	}
+	table, key, code := "", "code", strings.TrimSpace(payload.Code)
+	switch c.TargetType {
+	case model.CandidateTargetVerification:
+		table = (model.VerificationItem{}).TableName()
+	case model.CandidateTargetSourceCoverage:
+		table = (model.SourceCoverage{}).TableName()
+		key = "source_key"
+		code = strings.TrimSpace(payload.SourceKey)
+	case model.CandidateTargetAssumption:
+		table = (Assumption{}).TableName()
+		key = ""
+	case model.CandidateTargetChangePoint:
+		table = (ChangePoint{}).TableName()
+	default:
+		return "未知复审目标"
+	}
+	if code == "" {
+		code = c.TargetCode
+	}
+	db := s.store.data.DB(ctx).Table(table).Select("id").Where("req_id = ?", c.ReqID).Clauses(clause.Locking{Strength: "UPDATE"})
+	var target struct{ ID string }
+	if c.Action == model.CandidateActionAdd {
+		if payload.ID != "" || c.TargetID != "" {
+			return "新增候选不能指定已有目标 ID"
+		}
+		if key == "" {
+			return ""
+		}
+		if code == "" && key == "source_key" {
+			code = strings.TrimSpace(c.Title)
+		}
+		if code == "" {
+			return ""
+		}
+		err := db.Where(key+" = ?", code).Take(&target).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ""
+		}
+		return "目标已存在或无法核实，请重新比对"
+	}
+	if c.TargetID == "" || (payload.ID != "" && payload.ID != c.TargetID) {
+		return "候选目标 ID 不一致"
+	}
+	if err := db.Where("id = ?", c.TargetID).Take(&target).Error; err != nil {
+		return "原记录已不存在或无法核实"
+	}
+	_, currentCode, snap := s.store.buildBeforeSnapshot(ctx, c.ReqID, c.TargetType, c.TargetID, c.TargetCode)
+	if key != "" && code != "" && code != currentCode {
+		return "候选编号与原记录不一致"
+	}
+	var before, current map[string]any
+	if json.Unmarshal(c.BeforeSnapshot, &before) != nil || json.Unmarshal(snap, &current) != nil || len(current) == 0 || !reflect.DeepEqual(before, current) {
+		return "原记录已变更，请重新复审"
+	}
+	return ""
+}
 func (s *Service) checkCandidateConflicts(ctx context.Context, batch *model.ReviewBatch, cand *model.ReviewCandidate) string {
 	db := s.store.data.DB(ctx)
 
-	// expect_rev 校验
-	if cand.ExpectRev > 0 && cand.TargetID != "" {
-		switch cand.TargetType {
-		case model.CandidateTargetEntry:
-			var cur model.Entry
-			if err := db.Where("id = ? AND req_id = ?", cand.TargetID, batch.ReqID).First(&cur).Error; err == nil {
-				if cur.Rev != cand.ExpectRev {
-					return fmt.Sprintf("条目版本已变更（期望 rev=%d，当前 rev=%d），请重新复审比对", cand.ExpectRev, cur.Rev)
-				}
-			}
-		case model.CandidateTargetAcceptance:
-			var blk model.Block
-			if err := db.Where("id = ?", cand.TargetID).First(&blk).Error; err == nil {
-				if blk.Rev != cand.ExpectRev {
-					return fmt.Sprintf("验收标准块版本已变更（期望 rev=%d，当前 rev=%d），请重新复审比对", cand.ExpectRev, blk.Rev)
-				}
-			}
+	if cand.Action == model.CandidateActionKeep {
+		return ""
+	}
+	if cand.TargetType != model.CandidateTargetEntry && cand.TargetType != model.CandidateTargetAcceptance {
+		return s.checkSnapshot(ctx, cand)
+	}
+	if cand.Action == model.CandidateActionAdd {
+		return ""
+	}
+	if cand.TargetID == "" {
+		return "目标记录缺少稳定 ID，请重新复审"
+	}
+	locked := db.Clauses(clause.Locking{Strength: "UPDATE"})
+	var rev int
+	if cand.TargetType == model.CandidateTargetEntry {
+		var cur model.Entry
+		if err := locked.Where("id = ? AND req_id = ?", cand.TargetID, batch.ReqID).First(&cur).Error; err != nil {
+			return "无法核实原条目，请重新比对"
 		}
+		rev = cur.Rev
+		if cand.ExpectRev > 0 && cand.ExpectRev != rev {
+			return fmt.Sprintf("条目版本已变更（期望 rev=%d，当前 rev=%d），请重新复审比对", cand.ExpectRev, rev)
+		}
+		var n int64
+		if err := db.Model(&Resolution{}).Where("entry_id = ? AND resolved_at > ?", cand.TargetID, batch.ReviewedAt).Count(&n).Error; err != nil {
+			return "无法核实最新答复"
+		}
+		if n > 0 {
+			return "复审预览后收到新答复，请重新比对"
+		}
+	} else {
+		var cur model.Block
+		if err := locked.Where("id = ? AND artifact_id IN (?) AND anchor LIKE ?", cand.TargetID, db.Model(&model.Artifact{}).Select("id").Where("req_id = ? AND kind = ?", batch.ReqID, "req_spec"), "ac.%").First(&cur).Error; err != nil {
+			return "无法核实原验收标准，请重新比对"
+		}
+		rev = cur.Rev
+	}
+	if cand.Action != model.CandidateActionReviewNeeded && cand.ExpectRev <= 0 {
+		return "缺少 expect_rev，请重新复审"
+	}
+	if cand.ExpectRev > 0 && cand.ExpectRev != rev {
+		return fmt.Sprintf("记录版本已变更（期望 rev=%d，当前 rev=%d），请重新复审比对", cand.ExpectRev, rev)
 	}
 
-	// entry 复审预览后收到新答复/新决议冲突检查
-	if cand.TargetType == model.CandidateTargetEntry && cand.TargetID != "" && cand.Action != model.CandidateActionKeep {
-		var latestRes Resolution
-		if err := db.Where("entry_id = ?", cand.TargetID).
-			Order("resolved_at DESC, id DESC").
-			First(&latestRes).Error; err == nil {
-			if latestRes.ResolvedAt.UTC().After(batch.ReviewedAt.UTC()) {
-				return "复审预览后收到新答复，请重新比对"
-			}
-		}
-	}
 	return ""
 }
 
@@ -1694,17 +1850,23 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 	if lookupID == "" {
 		lookupID = strings.TrimSpace(payload.ID)
 	}
-	if lookupID != "" {
-		if err := db.Where("id = ? AND artifact_id = ?", lookupID, art.ID).First(&existing).Error; err == nil {
-			found = true
+	if cand.Action == model.CandidateActionAdd {
+		if lookupID != "" {
+			return model.MergeStatusConflict, "", "新增验收标准不能指定已有记录 ID"
 		}
-	}
-	if !found && rawAnchor != "" {
-		if err := db.Where("artifact_id = ? AND (anchor = ? OR anchor = ?)", art.ID, rawAnchor, anchor).First(&existing).Error; err == nil {
-			found = true
+		err := db.Where("artifact_id = ? AND anchor = ?", art.ID, anchor).First(&existing).Error
+		if err == nil {
+			return model.MergeStatusConflict, existing.ID, "验收标准已存在，请按修订提交"
 		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.MergeStatusFailed, "", err.Error()
+		}
+	} else {
+		if err := db.Where("id = ? AND artifact_id = ? AND anchor LIKE ?", lookupID, art.ID, "ac.%").First(&existing).Error; err != nil || (rawAnchor != "" && existing.Anchor != anchor) {
+			return model.MergeStatusConflict, "", "验收标准与原目标不一致"
+		}
+		found = true
 	}
-
 	switch cand.Action {
 	case model.CandidateActionAdd, model.CandidateActionRevise:
 		contentMD := strings.TrimSpace(payload.ContentMD)
@@ -1733,7 +1895,9 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 			if err := db.Save(&existing).Error; err != nil {
 				return model.MergeStatusFailed, "", fmt.Sprintf("更新验收标准块失败: %v", err)
 			}
-			refreshSpecArtifactHash(db, art.ID, now)
+			if err := refreshSpecArtifactHash(db, art.ID, now); err != nil {
+				return model.MergeStatusFailed, "", err.Error()
+			}
 			return model.MergeStatusMerged, existing.ID, fmt.Sprintf("已更新验收标准 %s（rev=%d）", existing.Anchor, existing.Rev)
 		}
 
@@ -1751,7 +1915,9 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 		if err := db.Create(&blk).Error; err != nil {
 			return model.MergeStatusFailed, "", fmt.Sprintf("新增验收标准块失败: %v", err)
 		}
-		refreshSpecArtifactHash(db, art.ID, now)
+		if err := refreshSpecArtifactHash(db, art.ID, now); err != nil {
+			return model.MergeStatusFailed, "", err.Error()
+		}
 		return model.MergeStatusMerged, blk.ID, fmt.Sprintf("已新增验收标准 %s", blk.Anchor)
 
 	case model.CandidateActionDismiss:
@@ -1774,7 +1940,9 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 		if err := db.Save(&existing).Error; err != nil {
 			return model.MergeStatusFailed, "", fmt.Sprintf("撤回验收标准块失败: %v", err)
 		}
-		refreshSpecArtifactHash(db, art.ID, now)
+		if err := refreshSpecArtifactHash(db, art.ID, now); err != nil {
+			return model.MergeStatusFailed, "", err.Error()
+		}
 		return model.MergeStatusMerged, existing.ID, fmt.Sprintf("已标注撤回验收标准 %s", existing.Anchor)
 
 	case model.CandidateActionReviewNeeded:
@@ -1786,16 +1954,16 @@ func (s *Service) mergeAcceptanceCandidate(ctx context.Context, reqObj *model.Re
 	return model.MergeStatusFailed, "", fmt.Sprintf("不支持的 acceptance 动作: %s", cand.Action)
 }
 
-func refreshSpecArtifactHash(db *gorm.DB, artifactID string, now time.Time) {
+func refreshSpecArtifactHash(db *gorm.DB, artifactID string, now time.Time) error {
 	var blocks []model.Block
 	if err := db.Where("artifact_id = ?", artifactID).Find(&blocks).Error; err != nil {
-		return
+		return err
 	}
 	hashes := make(map[string]string, len(blocks))
 	for _, b := range blocks {
 		hashes[b.Anchor] = b.ContentHash
 	}
-	_ = db.Model(&model.Artifact{}).Where("id = ?", artifactID).Updates(map[string]any{
+	return db.Model(&model.Artifact{}).Where("id = ?", artifactID).Updates(map[string]any{
 		"content_hash": contenthash.DigestArtifact(hashes),
 		"updated_at":   now,
 	}).Error

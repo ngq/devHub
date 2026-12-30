@@ -1264,15 +1264,22 @@ function buildIdempotencyKey(batchId: string) {
   return `merge-${batchId.slice(0, 8)}-${rand}`;
 }
 
+// Reuse the request key if the response was lost. A different selection is a new operation.
+const pendingMergeKeys = new Map<string, string>();
 async function confirmMerge() {
-  if (!activeBatch.value || !selectedCandidates.value.length) return;
+  if (merging.value || !activeBatch.value || !selectedCandidates.value.length) return;
   merging.value = true;
   try {
-    const ids = selectedCandidates.value.map((c) => c.id);
+    const ids = selectedCandidates.value.map((c) => c.id).sort();
+    const signature = JSON.stringify([activeBatch.value.id, ids]);
+    const requestKey = pendingMergeKeys.get(signature) ?? buildIdempotencyKey(activeBatch.value.id);
+    pendingMergeKeys.set(signature, requestKey);
     const res = await devhubApi.mergeReviewBatch(activeBatch.value.id, {
       candidate_ids: ids,
-      idempotency_key: buildIdempotencyKey(activeBatch.value.id),
+      idempotency_key: requestKey,
     });
+    pendingMergeKeys.delete(signature);
+    if (activeBatch.value?.id !== res.batch?.id) return;
     mergeResponse.value = res;
     if (res.batch) {
       activeBatch.value = res.batch;

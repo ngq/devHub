@@ -90,3 +90,8 @@ func (d *Data) DB(ctx context.Context) *gorm.DB {
 func (d *Data) RawDB() *gorm.DB {
 	return d.rawDB
 }
+
+// WithTx returns a transaction-scoped copy without changing the shared connection.
+func (d *Data) WithTx(tx *gorm.DB) *Data {
+	return &Data{db: &gormDBWrapper{db: tx}, rawDB: tx, Casbin: d.Casbin}
+}

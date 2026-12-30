@@ -865,7 +865,7 @@ func TestSaveAndGetReviewBatch_IdempotencyAndStats(t *testing.T) {
 		t.Fatalf("expected auto-filled before_snapshot & target_id, got snap=%s id=%s", string(res1.Candidates[1].BeforeSnapshot), res1.Candidates[1].TargetID)
 	}
 	if res1.Stats.Keep != 1 || res1.Stats.Revise != 1 || res1.Stats.Dismiss != 1 ||
-		res1.Stats.ReviewNeeded != 1 || res1.Stats.Unchecked != 1 || res1.Stats.OriginalTotal != 5 ||
+		res1.Stats.ReviewNeeded != 1 || res1.Stats.Unchecked != 1 || res1.Stats.OriginalTotal != 4 ||
 		res1.Stats.NewTotal != 2 || res1.Stats.NewByType["verification"] != 1 || res1.Stats.NewByType["acceptance"] != 1 {
 		t.Fatalf("unexpected mutually-exclusive stats: %+v", res1.Stats)
 	}
@@ -878,7 +878,7 @@ func TestSaveAndGetReviewBatch_IdempotencyAndStats(t *testing.T) {
 
 	// GetReviewBatch & ListReviewBatches
 	detail, err := svc.GetReviewBatch(ctx, res1.Batch.ID)
-	if err != nil || detail.Batch.ID != res1.Batch.ID || len(detail.Candidates) != 6 || detail.Stats.OriginalTotal != 5 {
+	if err != nil || detail.Batch.ID != res1.Batch.ID || len(detail.Candidates) != 6 || detail.Stats.OriginalTotal != 4 {
 		t.Fatalf("GetReviewBatch mismatch: %+v err=%v", detail, err)
 	}
 	batches, err := svc.ListReviewBatches(ctx, reqObj.ID)
@@ -1005,9 +1005,9 @@ func TestMergeReviewBatch_AllSixTargetTypesAndIdempotency(t *testing.T) {
 				TargetType: model.CandidateTargetEntry,
 				Action:     model.CandidateActionDismiss,
 				TargetID:   q2ID,
-				Title:      "撤回 Q2",
-				Reason:     "新版 PRD 已明确删除该功能",
-				Evidence:   "PRD §3.2",
+				ExpectRev:  1, Title: "撤回 Q2",
+				Reason:   "新版 PRD 已明确删除该功能",
+				Evidence: "PRD §3.2",
 			},
 			// 4. entry: review_needed
 			{
@@ -1056,9 +1056,9 @@ func TestMergeReviewBatch_AllSixTargetTypesAndIdempotency(t *testing.T) {
 				AfterPayload: json.RawMessage(`{"anchor":"ac.refund_lock","content_md":"并发发起两笔相同退款请求时，仅第一笔成功，第二笔幂等返回"}`),
 			},
 			{
-				TargetType:   model.CandidateTargetAcceptance,
-				Action:       model.CandidateActionRevise,
-				TargetID:     confirmedBlk.ID,
+				TargetType: model.CandidateTargetAcceptance,
+				Action:     model.CandidateActionRevise,
+				TargetID:   confirmedBlk.ID, ExpectRev: 1,
 				TargetCode:   "ac.confirmed_1",
 				Title:        "尝试覆盖已签收 AC",
 				AfterPayload: json.RawMessage(`{"anchor":"ac.confirmed_1","content_md":"企图静默改写"}`),
@@ -1343,5 +1343,108 @@ func TestMergeReviewBatch_FrozenReqProtection(t *testing.T) {
 	db.Where("id = ?", acBlk.ID).First(&acCheck)
 	if acCheck.ContentMD != "冻结版验收标准" || acCheck.Rev != 1 {
 		t.Fatalf("frozen AC block was unexpectedly modified: %+v", acCheck)
+	}
+}
+
+func TestReauditMergeGuards(t *testing.T) {
+	ctx := context.Background()
+	svc, db := newTestReauditService(t)
+	req, err := svc.CreateReq(ctx, "ws_1", "REQ-MERGE-GUARDS", "复审保护")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artID, _ := seedRawPRD(t, db, req.ID, "original")
+	ac := model.Block{ID: newID("blk"), ArtifactID: artID, Anchor: "ac.old", Origin: model.OriginHuman, Rev: 1, ContentMD: "old"}
+	if err := db.Create(&ac).Error; err != nil {
+		t.Fatal(err)
+	}
+	in := SaveReviewBatchInput{IdempotencyKey: "save", Candidates: []SaveReviewCandidateInput{
+		{TargetType: "acceptance", Action: "add", TargetCode: "ac.old", Title: "overwrite"},
+		{TargetType: "acceptance", Action: "revise", TargetID: ac.ID, Title: "missing rev"},
+		{TargetType: "acceptance", Action: "add", TargetCode: "ac.new", Title: "new"},
+		{TargetType: "entry", Action: "add", Title: "question", Reason: "evidence"},
+	}}
+	saved, err := svc.SaveReviewBatch(ctx, req.ID, in, "ai", "ai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Candidates[0].Title = "different"
+	if _, err := svc.SaveReviewBatch(ctx, req.ID, in, "ai", "ai"); err == nil {
+		t.Fatal("same save key must not accept different content")
+	}
+	merge := func(key string, index ...int) (*MergeReviewBatchResult, error) {
+		ids := []string{}
+		for _, i := range index {
+			ids = append(ids, saved.Candidates[i].ID)
+		}
+		return svc.MergeReviewBatch(ctx, saved.Batch.ID, ids, key, "pm", "product", "human")
+	}
+	result, err := merge("one", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range result.Results {
+		if r.Status != "conflict" {
+			t.Fatalf("unsafe acceptance change: %+v", r)
+		}
+	}
+	if _, err := merge("one", 2); err == nil {
+		t.Fatal("different selection replayed")
+	}
+	if err := db.Model(&model.Req{}).Where("id = ?", req.ID).Update("status", "frozen").Error; err != nil {
+		t.Fatal(err)
+	}
+	result, err = merge("frozen", 2, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range result.Results {
+		if r.Status != "conflict" {
+			t.Fatalf("add on frozen version: %+v", r)
+		}
+	}
+	if err := db.Model(&model.Block{}).Where("id = ?", ac.ID).First(&ac).Error; err != nil || ac.ContentMD != "old" {
+		t.Fatal("original AC changed")
+	}
+}
+
+func TestReauditReceiptFailureRollsBackAndStalePRDRejects(t *testing.T) {
+	ctx := context.Background()
+	svc, db := newTestReauditService(t)
+	req, err := svc.CreateReq(ctx, "ws_1", "REQ-ROLLBACK", "回执事务")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRawPRD(t, db, req.ID, "first")
+	saved, err := svc.SaveReviewBatch(ctx, req.ID, SaveReviewBatchInput{Candidates: []SaveReviewCandidateInput{{TargetType: "entry", Action: "add", Title: "question", Reason: "reason"}}}, "ai", "ai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge := func() error {
+		_, err := svc.MergeReviewBatch(ctx, saved.Batch.ID, []string{saved.Candidates[0].ID}, "merge", "pm", "product", "human")
+		return err
+	}
+	if err := db.Exec("CREATE TRIGGER reject_receipt BEFORE INSERT ON dh_idempotency_receipt BEGIN SELECT RAISE(ABORT,'receipt failed'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := merge(); err == nil || !strings.Contains(err.Error(), "receipt failed") {
+		t.Fatalf("expected receipt failure: %v", err)
+	}
+	var n int64
+	if err := db.Model(&model.Entry{}).Where("req_id = ?", req.ID).Count(&n).Error; err != nil || n != 0 {
+		t.Fatal("formal entry not rolled back")
+	}
+	detail, err := svc.GetReviewBatch(ctx, saved.Batch.ID)
+	if err != nil || detail.Candidates[0].MergeStatus != "pending" {
+		t.Fatal("candidate not rolled back")
+	}
+	if err := db.Exec("DROP TRIGGER reject_receipt").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Block{}).Where("anchor = ?", "raw_prd").Update("content_md", "changed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := merge(); err == nil {
+		t.Fatal("stale PRD was accepted")
 	}
 }
