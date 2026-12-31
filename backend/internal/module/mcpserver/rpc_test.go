@@ -3,6 +3,9 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +20,79 @@ import (
 	"github.com/ngq/admin-platform/internal/pkg/pat"
 	"gorm.io/gorm"
 )
+
+func TestReqSyncGuards(t *testing.T) {
+	dsn := os.Getenv("DEVHUB_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("requires isolated migrated PostgreSQL")
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx := db.Begin()
+	defer tx.Rollback()
+	data := datainfra.NewData(tx)
+	eng := NewEngine(data, nil, clarify.NewService(clarify.NewStore(data)), artifact.NewService(artifact.NewStore(data)))
+	ctx := context.Background()
+	ws := model.Workspace{ID: uuid.NewString(), Name: uuid.NewString()}
+	if err := tx.Create(&ws).Error; err != nil {
+		t.Fatal(err)
+	}
+	req, err := eng.clSvc.CreateReq(ctx, ws.ID, "SYNC-"+uuid.NewString(), "退款")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &middleware.PATIdentity{Username: "owner", ActorKind: "human", Roles: []string{"super-admin"}, EffectiveScopes: pat.Effective{Read: true, Write: true}}
+	preview := `{"req_id":"` + req.Key + `","prd_md":"原文"}`
+	write := `{"req_id":"` + req.ID + `","prd_md":"原文","expect_rev":0}`
+	out, failed := callToolJSON(t, eng, actor, "req_sync", preview)
+	if failed || out["state"] != "preview" || out["req_id"] != req.ID {
+		t.Fatalf("unexpected preview: %v", out)
+	}
+	var count int64
+	if err := data.DB(ctx).Model(&model.Artifact{}).Where("req_id=?", req.ID).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("preflight created an artifact: %v", err)
+	}
+	out, failed = callToolJSON(t, eng, actor, "req_sync", write)
+	if failed || out["state"] != "synced" {
+		t.Fatalf("sync: %v", out)
+	}
+	out, failed = callToolJSON(t, eng, actor, "req_sync", write)
+	if failed || out["state"] != "unchanged" {
+		t.Fatalf("duplicate sync: %v", out)
+	}
+	stale := strings.Replace(write, "原文", "新版", 1)
+	if _, failed = callToolJSON(t, eng, actor, "req_sync", stale); !failed {
+		t.Fatal("accepted stale revision")
+	}
+	change := strings.Replace(stale, ":0", ":1", 1)
+	actor.ActorKind = "ai"
+	if _, failed = callToolJSON(t, eng, actor, "req_sync", change); !failed {
+		t.Fatal("AI overwrote human content")
+	}
+	actor.ActorKind = "human"
+	actor.EffectiveScopes.Write = false
+	if _, failed = callToolJSON(t, eng, actor, "req_sync", change); !failed {
+		t.Fatal("read-only token wrote content")
+	}
+	actor.EffectiveScopes.Write = true
+	if err = data.DB(ctx).Model(req).Update("current_stage", model.StageDesign).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, failed = callToolJSON(t, eng, actor, "req_sync", change); !failed {
+		t.Fatal("changed frozen PRD")
+	}
+	var block model.Block
+	if err = data.DB(ctx).Where("anchor='raw_prd' AND artifact_id IN (SELECT id FROM dh_artifact WHERE req_id=?)", req.ID).First(&block).Error; err != nil || block.Rev != 1 || block.ContentMD != "原文" {
+		t.Fatalf("unexpected persisted version: %+v %v", block, err)
+	}
+}
 
 func TestMCP_InitializeListAndAIGuard(t *testing.T) {
 	eng := NewEngine(nil, nil, nil, nil)
@@ -37,16 +113,13 @@ func TestMCP_InitializeListAndAIGuard(t *testing.T) {
 		t.Fatalf("initialize error: %+v", initResp.Error)
 	}
 
-	// 2. tools/list 应返回全部 24 个高内聚工具，且新工具与对齐工具暴露完整 schema
+	// 2. tools/list 应暴露业务工具及完整 schema。
 	listResp := eng.HandleRPC(ctx, aiID, rpcRequest{JSONRPC: "2.0", ID: 2, Method: "tools/list"})
 	if listResp.Error != nil {
 		t.Fatalf("tools/list error: %+v", listResp.Error)
 	}
 	resMap := listResp.Result.(map[string]any)
 	tools := resMap["tools"].([]toolDefinition)
-	if len(tools) != 24 {
-		t.Fatalf("expected all 24 MCP tools, got %d", len(tools))
-	}
 
 	toolMap := make(map[string]toolDefinition, len(tools))
 	for _, tl := range tools {

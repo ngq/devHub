@@ -57,7 +57,7 @@ type toolCallParams struct {
 
 const currentSkillVersion = "2026.12-v3"
 
-// Engine 实现 MCP Streamable HTTP JSON-RPC 2.0 协议分发与 24 个高内聚工具。
+// Engine 实现 MCP Streamable HTTP JSON-RPC 2.0 协议与工具分发。
 type Engine struct {
 	data   *datainfra.Data
 	wsSvc  *workspace.Service
@@ -344,6 +344,12 @@ func (e *Engine) dispatchTool(ctx context.Context, id *middleware.PATIdentity, n
 	}
 
 	switch name {
+	case "req_sync":
+		if !id.EffectiveScopes.Read {
+			return nil, scopeDeniedErr("read", id.EffectiveScopes, "")
+		}
+		return e.syncPRD(ctx, rawArgs, actorID, actorRole, id.ActorKind, id.EffectiveScopes.Write)
+
 	case "req_list":
 		if !id.EffectiveScopes.Read {
 			return nil, scopeDeniedErr("read", id.EffectiveScopes, "")
@@ -1008,6 +1014,10 @@ func phase1Tools() []toolDefinition {
 	}, "req_id")
 
 	return []toolDefinition{
+		{Name: "req_sync", Description: "同步需求 Markdown 和本地图片。不传 expect_rev 仅预检。含本地图片请使用 devhub-cli sync 自动打包。", InputSchema: obj(map[string]any{
+			"images": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "键为 sync/<sha256>.<图片扩展名>，值为 base64 文件内容，仅提交时提供"},
+			"req_id": str("需求 ID 或唯一编号"), "prd_md": str("完整 Markdown 正文"), "expect_rev": integer("已核对的原文版本，首次写入传 0"),
+		}, "req_id", "prd_md")},
 		{Name: "req_list", Description: "列出工作区需求摘要（支持按工作区、标题/编号关键字、阶段过滤，快速获取 req_id）", InputSchema: obj(map[string]any{
 			"workspace_id": str("可选工作区 ID"),
 			"query":        str("可选关键字（匹配 key / title / id）"),

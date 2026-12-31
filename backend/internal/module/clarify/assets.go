@@ -169,6 +169,12 @@ func safeJoinReqAsset(reqDir, relPath string) (string, error) {
 	return absTarget, nil
 }
 
+// SaveSyncImage stores a validated, content-addressed image in the same transaction as raw_prd.
+func SaveSyncImage(ctx context.Context, tx *gorm.DB, reqID, name string, data []byte) error {
+	_, err := saveAssetBytes(ctx, tx, reqID, name, data)
+	return err
+}
+
 func saveAssetBytes(ctx context.Context, db *gorm.DB, reqID, relPath string, data []byte) (*AssetItem, error) {
 	if int64(len(data)) > maxSingleAssetBytes {
 		return nil, pkgerr.BadRequest(fmt.Sprintf("单个附件 %s 超过 25MB 限制", relPath))

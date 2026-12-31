@@ -4,6 +4,7 @@
       <router-link to="/" class="dh-btn dh-btn--ghost" aria-label="返回需求工作台"><ArrowLeft :size="16" /></router-link>
       <h1>新建需求</h1>
       <router-link v-if="!form.title && !form.prd_md && !archive" to="/docs" class="dh-btn dh-btn--ghost draft">协作起草</router-link>
+      <span ref="importTarget" class="contents" />
       <button class="dh-btn dh-btn--primary" :disabled="saving || !workspaceId || !!app.contextError || app.loadingContext" title="保存并打开需求（Ctrl / ⌘ + S）" @click="handleCreate">
         <Save :size="15" />{{ saving ? '保存中…' : created ? '重试保存' : archive ? '创建并导入' : '创建需求' }}
       </button>
@@ -44,6 +45,7 @@
       </section>
       <div v-show="!archive" class="editor" :inert="saving">
         <SmartDocEditor v-model="form.prd_md" allow-archive-import show-template borderless :allow-fullscreen="false"
+          :import-target="importTarget" :import-disabled="saving"
           @file-title-hint="onFileTitleHint" @import-archive="selectArchive" />
       </div>
     </template>
@@ -64,6 +66,7 @@ const workspaceId = computed({ get: () => app.activeWorkspaceId, set: id => app.
 const saving = ref(false);
 const saveError = ref('');
 const archive = ref<File | null>(null);
+const importTarget = ref<HTMLElement | null>(null);
 const created = ref<ReqSummary | null>(null);
 const form = reactive({ key: '', title: '', risk_level: 'standard' as RiskLevel, prd_md: '' });
 
@@ -147,6 +150,10 @@ h1 { flex: 1; font-size: 18px; font-weight: 600; margin: 0; white-space: nowrap;
   .properties input, .properties select { font-size: 13px; padding-left: 8px; }
   .title { padding-block: 8px; }
   .title input { font-size: 24px; }
+}
+@container (max-width: 460px) {
+  header .draft { order: 1; margin-left: auto; }
+  header .dh-btn--primary svg { display: none; }
 }
 @media (max-height: 520px) {
   .new-req { overflow-y: auto; }

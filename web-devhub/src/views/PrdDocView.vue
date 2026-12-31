@@ -29,6 +29,7 @@
           </select>
         </div>
         <div class="doc-actions">
+          <span ref="importTarget" class="contents" />
           <button class="dh-btn dh-btn--ghost" :disabled="dirty || saving || openingDoc" :title="dirty ? '请先保存当前修改' : '打开协作草稿'" @click="openCollaboration">
             {{ openingDoc ? '打开中…' : '协作文档' }}
           </button>
@@ -52,10 +53,12 @@
           </button>
         </aside>
         <SmartDocEditor ref="docEditorRef" v-model="prdText" :req-id="reqId" show-template borderless
+          :import-target="fullscreenImportTarget ?? importTarget" :import-disabled="saving || openingDoc || auditing"
           @update:model-value="dirty = true" @assets-uploaded="saveDoc">
           <template #fullscreen>
             <div class="full-actions">
               <span class="dh-tag" :class="dirty ? 'dh-tag--open' : 'dh-tag--applied'" role="status">{{ saveStatus }}</span>
+              <span ref="fullscreenImportTarget" class="contents" />
               <button class="dh-btn dh-btn--primary" :disabled="saving" @click="saveDoc">保存</button>
             </div>
           </template>
@@ -178,6 +181,8 @@ const artifactId = ref('');
 const blockRev = ref(0);
 const prdText = ref('');
 const docEditorRef = ref<InstanceType<typeof SmartDocEditor> | null>(null);
+const importTarget = ref<HTMLElement | null>(null);
+const fullscreenImportTarget = ref<HTMLElement | null>(null);
 const loaded = ref(false);
 const dirty = ref(false);
 const saving = ref(false);
@@ -411,7 +416,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown));
 .revision, .baseline { font-size: 12px; color: var(--ink-3); }
 .outline-toggle { padding: 0; min-width: var(--control-height); }
 .outline-toggle[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
-.baseline { flex: 1; min-width: 0; }
+.baseline { flex: 1; min-width: 168px; }
 .baseline select { width: min(160px, 100%); min-width: 0; text-overflow: ellipsis; }
 .baseline svg { flex: none; }
 .full-actions { padding: 8px 16px; justify-content: flex-end; }
@@ -428,16 +433,16 @@ h2 { font-weight: 600; }
   .baseline { order: 1; flex-basis: 100%; }
   .baseline select { width: auto; flex: 1; max-width: 280px; }
 }
-@container (max-width: 580px) {
-  .doc-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .identity strong, .revision, .doc-actions svg { display: none; }
-  .doc-actions, .identity { gap: 4px; }
+@container (max-width: 675px) {
+  .identity, .doc-actions { gap: 4px; }
+  .baseline { order: 0; flex: 1; min-width: 120px; }
+  .doc-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
   .doc-actions button { padding-inline: 8px; }
-  .baseline { grid-column: 1 / -1; }
 }
-@container (max-width: 335px) {
-  .doc-head { display: flex; }
-  .identity strong { display: inline; }
+@container (max-width: 460px) {
+  .doc-actions { justify-content: space-between; }
+  .doc-actions svg, .revision { display: none; }
+  .doc-actions button { padding-inline: 5px; }
 }
 @media (max-height: 520px) {
   .prd { overflow-y: auto; }

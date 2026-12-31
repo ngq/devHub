@@ -89,6 +89,7 @@ func printUsage() {
 
 用法:
   devhub-cli login --server <URL> --token <dh_pat_...>
+  devhub-cli sync [--dry-run | --expect-rev N] <REQ_ID> @<Markdown文件>
   devhub-cli status --req <REQ_ID>
   devhub-cli probe --req <REQ_ID>
   devhub-cli ack --entry <ENTRY_ID> --resolution <RES_ID> [--note <说明>]
@@ -123,6 +124,12 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("配置已保存到 %s\n", configPath())
+
+	case "sync":
+		if err := syncFile(loadConfig(), args, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 
 	case "status":
 		fs := flag.NewFlagSet("status", flag.ExitOnError)

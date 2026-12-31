@@ -218,6 +218,12 @@ devhub-cli login --server http://127.0.0.1:13000 --token dh_pat_你的令牌
 # 2. 查看需求状态与门禁缺失项
 devhub-cli status --req REQ-001
 
+# 同步 Markdown 和引用的本地图片。图片放在 Markdown 同目录或其子目录，文件名的空格写成 %20。
+# 预检不上传，确认覆盖输入 yes。外部链接不下载；单图限 25 MiB，合计 50 MiB。
+devhub-cli sync --dry-run REQ-004 @docs/小包业务系统-V2-PRD.md
+devhub-cli sync REQ-004 @docs/小包业务系统-V2-PRD.md
+# 在已安装新版 Skill 的 AI 客户端中使用：$devhub sync REQ-004 @docs/小包业务系统-V2-PRD.md
+
 # 3. 触发代码漂移探针
 devhub-cli probe --req REQ-001
 

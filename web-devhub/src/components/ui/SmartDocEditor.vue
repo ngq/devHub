@@ -165,12 +165,15 @@
         <button v-if="showTemplate" type="button" class="dh-btn dh-btn--ghost dh-btn--sm" title="插入 PRD 模板" @click="insertTemplate">
           <FilePlus2 :size="15" />模板
         </button>
-        <button type="button" class="dh-btn dh-btn--ghost dh-btn--sm" :disabled="uploadingImg"
-          :title="reqId || allowArchiveImport ? '导入 Markdown、Word (.docx) 或 ZIP（含图片目录）' : '导入 Markdown 文件'"
-          @click="filePicker?.click()">
-          <Upload :size="15" />{{ uploadingImg ? '处理中…' : '导入' }}
-        </button>
-        <input ref="filePicker" type="file" :accept="reqId || allowArchiveImport ? '.md,.markdown,.txt,.zip,.docx' : '.md,.markdown,.txt'" hidden @change="onFileImport" />
+        <Teleport v-if="importTarget !== null" :to="importTarget ?? 'body'" :disabled="!importTarget">
+          <button type="button" class="dh-btn" :class="importTarget ? 'import-req' : 'dh-btn--ghost dh-btn--sm'"
+            :disabled="importDisabled || uploadingImg || importing"
+            :title="reqId || allowArchiveImport ? '导入 Word (.docx)、Markdown、TXT 或含图片的 ZIP' : '导入 Markdown 或 TXT'"
+            @click="filePicker?.click()">
+            <Upload :size="15" />{{ importing ? '导入中…' : importTarget ? '导入需求' : '导入' }}
+          </button>
+          <input ref="filePicker" type="file" :accept="reqId || allowArchiveImport ? '.md,.markdown,.txt,.zip,.docx' : '.md,.markdown,.txt'" hidden @change="onFileImport" />
+        </Teleport>
         <button v-if="reqId" type="button" class="dh-btn dh-btn--ghost dh-btn--sm" :disabled="uploadingImg" aria-label="上传图片目录"
           title="批量上传图片目录，保留相对路径匹配文档内图片" @click="folderPicker?.click()">
           <FolderUp :size="15" /><span class="tool-label">图片目录</span>
@@ -254,6 +257,8 @@ const props = withDefaults(
     modelValue: string;
     reqId?: string;
     allowArchiveImport?: boolean;
+    importTarget?: HTMLElement | null;
+    importDisabled?: boolean;
     placeholder?: string;
     minHeight?: number;
     showTemplate?: boolean;
@@ -263,7 +268,7 @@ const props = withDefaults(
   }>(),
   {
     allowArchiveImport: false,
-    placeholder: '输入正文，或从工具栏导入文档。使用 # 添加标题，- 添加列表。',
+    placeholder: '输入正文，或从顶部导入文档。使用 # 添加标题，- 添加列表。',
     minHeight: 360,
     showTemplate: false,
     centered: true,
@@ -286,6 +291,7 @@ const formats = ref<HTMLElement | null>(null);
 const formatToggle = ref<HTMLButtonElement | null>(null);
 const imagePicker = ref<HTMLInputElement | null>(null);
 const filePicker = ref<HTMLInputElement | null>(null);
+const importing = ref(false);
 const folderPicker = ref<HTMLInputElement | null>(null);
 const isFullscreen = ref(false);
 const uploadingImg = ref(false);
@@ -518,61 +524,66 @@ async function onFileImport(e: Event) {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
-  if (!file) return;
+  if (!file || props.importDisabled || importing.value || uploadingImg.value) return;
 
-  if (/\.(zip|docx)$/i.test(file.name)) {
-    if (!props.reqId) {
-      if (props.allowArchiveImport) {
-        emit('import-archive', file);
-      } else {
-        app.notify('请先创建需求后再导入含图片的 .zip 或 Word (.docx) 文档', 'danger');
-      }
+  const archive = /\.(zip|docx)$/i.test(file.name);
+  if (archive && !props.reqId) {
+    if (props.allowArchiveImport) emit('import-archive', file);
+    else app.notify('请先创建需求后再导入含图片的 ZIP 或 Word 文档', 'danger');
+    return;
+  }
+  if (!archive && !/\.(md|markdown|txt)$/i.test(file.name)) {
+    app.notify('请选择 Word (.docx)、Markdown、TXT 或 ZIP 文件', 'danger');
+    return;
+  }
+  const before = props.modelValue;
+  const reqId = props.reqId;
+  importing.value = true;
+  try {
+    const localText = archive ? null : await file.text();
+    if (localText !== null && !localText.trim()) {
+      app.notify('文件中没有可导入的正文', 'danger');
       return;
     }
-    uploadingImg.value = true;
-    try {
-      const res = await devhubApi.importReqDoc(props.reqId, file);
-      if (res.markdown) {
-        lastEmitted = res.markdown;
-        emit('update:modelValue', res.markdown);
-        if (editor.value && !sourceMode.value) {
-          editor.value.commands.setContent(rewriteMarkdownAssetUrls(res.markdown, props.reqId), {
-            emitUpdate: false,
-          });
-        }
-      }
-      emit('assets-uploaded', res.asset_count);
-      app.notify(`已导入 ${res.md_filename || file.name}（提取 ${res.asset_count} 个图片/附件）`);
-    } catch (err: any) {
-      app.notify(err?.message || '导入文档失败', 'danger');
-    } finally {
-      uploadingImg.value = false;
+    if (before.trim() && !window.confirm(`导入「${file.name}」将替换当前正文${archive && props.importTarget ? '并自动保存' : ''}，未保存的修改将丢失。确认继续吗？`)) return;
+    const result = archive && reqId ? await devhubApi.importReqDoc(reqId, file) : null;
+    const text = result ? result.markdown : localText;
+    if (!editor.value || editor.value.isDestroyed || reqId !== props.reqId) return;
+    if (props.modelValue !== before || props.importDisabled) {
+      app.notify('导入期间正文或操作状态已变化，未覆盖当前内容，请重新导入', 'danger');
+      return;
     }
-    return;
-  }
-
-  let text: string;
-  try {
-    text = await file.text();
-  } catch {
-    app.notify('读取文档失败，请重新选择文件', 'danger');
-    return;
-  }
-  lastEmitted = text;
-  emit('update:modelValue', text);
-  const firstHeading = text.match(/^#\s+(.+)$/m)?.[1]?.replace(/\\([._-])/g, '$1').trim();
-  const baseName = file.name.replace(/\.(md|markdown|txt)$/i, '').trim();
-  if (firstHeading || baseName) {
-    emit('file-title-hint', firstHeading || baseName);
-  }
-  if (editor.value && !sourceMode.value) {
-    editor.value.commands.setContent(rewriteMarkdownAssetUrls(text, props.reqId), { emitUpdate: false });
+    if (!text?.trim()) {
+      app.notify('文件中没有可导入的正文', 'danger');
+      return;
+    }
+    if (!sourceMode.value) {
+      editor.value.commands.setContent(rewriteMarkdownAssetUrls(text, reqId), { emitUpdate: false });
+    }
+    lastEmitted = text;
+    emit('update:modelValue', text);
+    if (result) {
+      emit('assets-uploaded', result.asset_count);
+      app.notify(`已导入 ${result.md_filename || file.name}（提取 ${result.asset_count} 个图片/附件）`);
+    } else {
+      const title = text.match(/^#\s+(.+)$/m)?.[1]?.replace(/\\([._-])/g, '$1').trim();
+      emit('file-title-hint', title || file.name.replace(/\.(md|markdown|txt)$/i, '').trim());
+    }
+  } catch (err) {
+    app.notify(err instanceof Error ? err.message : '导入文档失败', 'danger');
+  } finally {
+    importing.value = false;
   }
 }
 </script>
 
 <style scoped>
 .smart-doc { container-type: inline-size; min-width: 0; }
+.import-req { color: var(--accent); border-color: var(--accent-ring); background: var(--accent-soft); }
+.import-req:hover:not(:disabled) { border-color: var(--accent); }
+@container (max-width: 460px) {
+  .import-req { padding-inline: 7px; gap: 4px; }
+}
 .toolbar, .formats, .tools { display: flex; align-items: center; }
 .toolbar { width: 100%; flex-shrink: 0; justify-content: center; padding: 4px; gap: 8px; border-block: 1px solid var(--rule); background: var(--surface-1); }
 .formats, .tools { gap: 2px; }

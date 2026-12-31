@@ -38,7 +38,7 @@
       <router-link to="/reqs/new" class="dh-card dh-card--interactive p-4 flex flex-col gap-1.5">
         <span class="mono text-[11px] font-semibold" style="color: var(--accent)">STEP 02</span>
         <span class="font-semibold text-[14px]">全屏编写 PRD</span>
-        <span class="text-[12px]" style="color: var(--ink-3)">所见即所得智能文档，支持模板、导入 .md 与大纲跳转</span>
+        <span class="text-[12px]" style="color: var(--ink-3)">使用模板起草，或从顶部导入 Word、Markdown、TXT 和 ZIP</span>
       </router-link>
       <router-link to="/tokens" class="dh-card dh-card--interactive p-4 flex flex-col gap-1.5">
         <span class="mono text-[11px] font-semibold" style="color: var(--accent)">STEP 03</span>
@@ -84,7 +84,8 @@ const guideMarkdown = `## 一、DevHub 适合什么场景？
 
 ### 第 2 步：全屏智能文档编写需求（PRD）
 点击 **「+ 新建需求」** 进入全屏所见即所得智能文档（飞书文档 / Notion 体验）：
-- 直接输入 \`# \`、\`## \`、\`- \`、\`- [ ] \`（任务清单）、\`> \`、\` \\\`\\\`\\\` \` 即时渲染，也可使用顶部悬浮工具栏插入表格或一键套用 **「PRD 模板」** / **「导入 .md」**；
+- 在「新建需求」或「需求原文」顶部点击 **「导入需求」**，选择 Word（.docx）、Markdown、TXT 或含图 ZIP。已有正文时请先保存需要保留的修改，再确认替换。
+- 直接输入 \`# \`、\`## \`、\`- \`、\`- [ ] \`（任务清单）、\`> \`、\` \\\`\\\`\\\` \` 即时渲染，也可使用格式工具栏插入表格或套用 **「PRD 模板」**；
 - 创建后进入需求的 **「需求文档 (PRD)」** 页，左侧自动生成可点击跳转的实时大纲，按 \`⌘S\` 随时保存。
 
 ### 第 3 步：基于「PRD + 指定分支源码」生成澄清疑点（两种方式任选）
@@ -137,6 +138,8 @@ devhub status REQ-001        # 查询阶段进度、门禁缺失项与代码漂�
 \`\`\`bash
 devhub-cli login --server http://100.80.19.0:13000 --token dh_pat_你的令牌
 devhub-cli status --req REQ-001
+devhub-cli sync --dry-run REQ-004 @docs/小包业务系统-V2-PRD.md
+devhub-cli sync REQ-004 @docs/小包业务系统-V2-PRD.md
 devhub-cli probe --req REQ-001
 devhub-cli link-commit --item wi_01 --repo repo_01 --sha a1b2c3d --ac ac.1,ac.2 --verified
 devhub-cli mcp --print-config --format cursor

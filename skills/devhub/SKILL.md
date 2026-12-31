@@ -15,6 +15,7 @@ DevHub 是面向**中大型复杂需求**的多角色协同平台（**无 AI 完
 | 子命令 / 意图 | 必读文件 | 说明 |
 |---|---|---|
 | `mcp`（配置当前 AI 工具的远程 `/mcp` + PAT） | [references/mcp.md](./references/mcp.md) | 按 Claude Code / Codex / Cursor / Antigravity 原生格式配置 |
+| `sync <需求编号或ID> @<文件.md>`（同步需求文档到平台） | [同步手册](./references/mcp.md#同步本地需求原文) | 预检、明确确认、按版本提交 `req_sync` 并回读；原文不做 AI 改写 |
 | `audit`（大需求审阅、代码接地与差距表） | [审阅手册](./references/audit.md) 和 [质检手册第 1 节](./references/apply.md) | 审阅全文并筛选澄清问题。全部批次结束后自动执行一次只读 `verify`，随审阅结果报告 |
 | `reaudit`（单需求基线增量复审与差异批次保存） | [复审手册](./references/reaudit.md) 和 [审阅手册步骤 3A](./references/audit.md) | 基于 DevHub 权威 PRD/条目/已撤回记录做增量复审，调用 `reaudit_save` 保存 6 类成果互斥差异候选，由人工在 Web 端「复审差异」勾选合并（AI 禁调 `reaudit_merge`） |
 | `revise`（需求升版或冻结后 `v1.0→v1.1` 复审） | [references/audit.md](./references/audit.md) | 仅基于真实 Diff 增量复审，严守不改旧编号 |
@@ -29,6 +30,8 @@ DevHub 是面向**中大型复杂需求**的多角色协同平台（**无 AI 完
 | `help` / `-h` / `--help` / 无参数调用 | 无参仅用本文件；`help <子命令>` 按需读对应手册 | 输出速查表或单命令用法；拦截未知子命令与缺参调用 |
 
 ## 常用调用示例
+
+- `$devhub sync REQ-004 @docs/小包业务系统-V2-PRD.md`：同步指定 Markdown 及其中引用的本地图片，含图片时调用新版 devhub-cli 自动打包。
 
 - `devhub help` / `devhub help audit`：查看子命令速查表或单命令手册
 - `devhub mcp`：为当前 IDE/Agent 自动配置 DevHub 远程 `/mcp` + PAT 令牌
